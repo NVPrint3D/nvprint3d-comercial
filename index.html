@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<title>NVPrint3d Comercial</title>
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+</head>
+<body>
+<header class="topo">
+  <div class="logo">NV<b>Print3d</b> Comercial</div>
+  <div class="usuario" id="topoUsuario"></div>
+  <button class="sair escondido" id="btnSair">Sair</button>
+</header>
+
+<main id="app">
+  <!-- TELA DE LOGIN -->
+  <section id="telaLogin">
+    <div class="card">
+      <h1>Entrar no app</h1>
+      <p class="sub">Cada vendedor entra com o próprio e-mail e senha. Seus dados ficam separados dos outros clientes.</p>
+      <div id="msgLogin"></div>
+      <label for="loginEmail">E-mail</label>
+      <input id="loginEmail" type="email" placeholder="voce@email.com" autocomplete="username">
+      <label for="loginSenha">Senha</label>
+      <input id="loginSenha" type="password" placeholder="Sua senha" autocomplete="current-password">
+      <button class="btn" id="btnEntrar" style="width:100%">Entrar</button>
+      <p class="sub" style="margin-top:12px">Primeira vez aqui? O dono do app cria sua conta no painel de administração. Se você é o dono e ainda não tem conta, <a href="#" id="linkCriarDono">crie a conta do dono</a>.</p>
+    </div>
+    <div class="card escondido" id="cardCriarDono">
+      <h2>Criar conta do dono</h2>
+      <p class="sub">Só existe um dono. Ele cadastra os clientes e gerencia os planos.</p>
+      <label for="donoNome">Nome</label>
+      <input id="donoNome" placeholder="Ex.: Marco">
+      <label for="donoEmail">E-mail</label>
+      <input id="donoEmail" type="email" placeholder="voce@email.com">
+      <label for="donoSenha">Senha</label>
+      <input id="donoSenha" type="password" placeholder="Crie uma senha forte">
+      <button class="btn" id="btnCriarDono" style="width:100%">Criar conta do dono</button>
+    </div>
+  </section>
+
+  <!-- APP PRINCIPAL -->
+  <section id="telaApp" class="escondido">
+    <nav class="abas" id="abas">
+      <button data-aba="catalogo" class="ativa">Catálogo</button>
+      <button data-aba="precificacao">Precificação</button>
+      <button data-aba="relatorio">Relatório</button>
+      <button data-aba="planos">Planos</button>
+      <button data-aba="ajustes">Ajustes</button>
+      <button data-aba="clientes" id="abaClientes" class="escondido">Clientes</button>
+    </nav>
+
+    <!-- CATÁLOGO -->
+    <div id="aba-catalogo" class="painel">
+      <h2>Catálogo</h2>
+      <div class="linha">
+        <input id="buscaTexto" type="search" placeholder="Buscar produto..." style="flex:1;min-width:160px">
+        <button class="btn sec" id="btnBuscarFoto">Buscar por foto</button>
+        <button class="btn sec" id="btnIdentificarFoto">Identificar pela foto</button>
+        <button class="btn sec" id="btnLerCodigo">Ler código de barras</button>
+        <button class="btn" id="btnNovoProduto">+ Novo produto</button>
+      </div>
+      <input type="file" id="inputBuscarFoto" accept="image/*" capture="environment" class="escondido">
+      <input type="file" id="inputIdentificarFoto" accept="image/*" capture="environment" class="escondido">
+      <div id="resultadoFoto"></div>
+      <div id="listaProdutos" style="margin-top:14px"></div>
+    </div>
+
+    <!-- FORMULÁRIO DE PRODUTO -->
+    <div id="aba-produto" class="painel escondido">
+      <h2 id="tituloProduto">Novo produto</h2>
+      <div class="card">
+        <label for="pNome">Nome</label>
+        <input id="pNome" placeholder="Ex.: Dragão articulado">
+        <label for="pTipo">Tipo do produto</label>
+        <select id="pTipo">
+          <option value="3d">Impressão 3D</option>
+          <option value="outro">Outros produtos</option>
+        </select>
+        <div id="campos3d">
+          <div class="grid2">
+            <div><label for="pFilamento">Filamento</label>
+              <select id="pFilamento"><option>PLA</option><option>PETG</option><option>ABS</option><option>TPU</option></select></div>
+            <div><label for="pPeso">Peso (g)</label><input id="pPeso" type="number" min="0" step="1" placeholder="100"></div>
+            <div><label for="pTempo">Tempo de impressão (h)</label><input id="pTempo" type="number" min="0" step="0.5" placeholder="4"></div>
+            <div><label for="pCodigo">Código de barras</label><input id="pCodigo" placeholder="Ex.: 7891234567890"></div>
+          </div>
+        </div>
+        <label for="pCategoria">Categoria</label>
+        <input id="pCategoria" placeholder="Ex.: Brinquedos">
+        <label for="pPreco">Preço de venda (R$)</label>
+        <input id="pPreco" type="number" min="0" step="0.01" placeholder="70,00">
+        <label for="pEstoque">Estoque</label>
+        <input id="pEstoque" type="number" min="0" step="1" placeholder="5">
+        <label for="pFornecedor">Fornecedor</label>
+        <input id="pFornecedor" placeholder="Opcional">
+        <label for="pDescricao">Descrição</label>
+        <textarea id="pDescricao" rows="2" placeholder="Descrição do produto"></textarea>
+
+        <h2 style="margin-top:16px">Fotos do produto <span class="meta" style="font-weight:400">(até 10)</span></h2>
+        <p class="sub">A primeira foto é a principal. Toque na estrela para trocar a principal.</p>
+        <div class="linha">
+          <button class="btn sec" id="btnFotoCamera">Tirar foto</button>
+          <button class="btn sec" id="btnFotoGaleria">Escolher da galeria</button>
+        </div>
+        <input type="file" id="inputFotoCamera" accept="image/*" capture="environment" class="escondido">
+        <input type="file" id="inputFotoGaleria" accept="image/*" multiple class="escondido">
+        <div class="galeria" id="galeriaProduto"></div>
+
+        <div class="linha">
+          <button class="btn" id="btnSalvarProduto">Salvar produto</button>
+          <button class="btn sec" id="btnCancelarProduto">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CÓDIGO DE BARRAS -->
+    <div id="aba-codigo" class="painel escondido">
+      <h2>Ler código de barras</h2>
+      <div class="card">
+        <video id="camera" autoplay playsinline muted></video>
+        <div class="moldura"></div>
+        <div id="msgCodigo"></div>
+        <div class="linha">
+          <button class="btn" id="btnIniciarCamera">Ligar câmera</button>
+          <button class="btn sec" id="btnPararCamera">Parar</button>
+        </div>
+        <label for="codigoManual">Ou digite o código</label>
+        <input id="codigoManual" inputmode="numeric" placeholder="Ex.: 7702031244462">
+        <button class="btn sec" id="btnBuscarCodigo">Buscar código</button>
+        <div id="resultadoCodigo" style="margin-top:12px"></div>
+        <button class="btn sec" id="btnVoltarCodigo">Voltar ao catálogo</button>
+      </div>
+    </div>
+
+    <!-- IMPORTAR NOTA FISCAL -->
+    <div id="aba-nfe" class="painel escondido">
+      <h2>Importar nota fiscal (XML)</h2>
+      <div class="card">
+        <p class="sub">Envie o XML da NF-e. O app lê os itens (nome, código de barras, quantidade e custo) para ajudar no cadastro e na precificação.</p>
+        <input type="file" id="inputNfe" accept=".xml,text/xml">
+        <div id="resultadoNfe" style="margin-top:12px"></div>
+        <button class="btn sec" id="btnVoltarNfe">Voltar ao catálogo</button>
+      </div>
+    </div>
+
+    <!-- PRECIFICAÇÃO -->
+    <div id="aba-precificacao" class="painel escondido">
+      <h2>Precificação</h2>
+      <div class="card">
+        <div class="grid2">
+          <div><label for="calcFilamento">Filamento</label>
+            <select id="calcFilamento"><option value="PLA">PLA</option><option value="PETG">PETG</option></select></div>
+          <div><label for="calcPeso">Peso da peça (g)</label><input id="calcPeso" type="number" min="0" step="1" value="100"></div>
+          <div><label for="calcTempo">Tempo de impressão (h)</label><input id="calcTempo" type="number" min="0" step="0.5" value="4"></div>
+          <div><label for="calcMontagem">Montagem</label>
+            <select id="calcMontagem"><option value="sim">Com montagem</option><option value="nao">Sem montagem</option></select></div>
+        </div>
+        <button class="btn" id="btnCalcular">Calcular preço</button>
+        <div id="resultadoCalc" style="margin-top:14px"></div>
+        <div class="linha">
+          <button class="btn teal escondido" id="btnSalvarCalc">Salvar como produto</button>
+          <button class="btn sec" id="btnImportarNfe">Importar nota fiscal (XML)</button>
+        </div>
+        <p class="sub" style="margin-top:10px">Metodologia: material + máquina/hora + montagem, com perda de 15% e embalagem, margem de 1,5x e arredondamento para R$ 5,00. Valores editáveis em Ajustes.</p>
+      </div>
+    </div>
+
+    <!-- RELATÓRIO -->
+    <div id="aba-relatorio" class="painel escondido">
+      <h2>Relatório de vendas</h2>
+      <div class="card">
+        <div class="grid2">
+          <div><label for="relInicio">De</label><input id="relInicio" type="date"></div>
+          <div><label for="relFim">Até</label><input id="relFim" type="date"></div>
+        </div>
+        <button class="btn" id="btnGerarRelatorio">Gerar relatório</button>
+        <div id="resultadoRelatorio" style="margin-top:14px"></div>
+      </div>
+      <div class="card">
+        <h2>Registrar venda</h2>
+        <label for="vendaProduto">Produto</label>
+        <select id="vendaProduto"></select>
+        <div class="grid2">
+          <div><label for="vendaQtd">Quantidade</label><input id="vendaQtd" type="number" min="1" value="1"></div>
+          <div><label for="vendaCanal">Canal / Feira</label><input id="vendaCanal" placeholder="Ex.: Feira da Lua" list="listaCanais"></div>
+          <datalist id="listaCanais"></datalist>
+        </div>
+        <label for="vendaData">Data</label>
+        <input id="vendaData" type="date">
+        <button class="btn" id="btnRegistrarVenda">Registrar venda</button>
+        <div id="msgVenda"></div>
+      </div>
+      <div class="card">
+        <h2>Vendas registradas</h2>
+        <div id="listaVendas"></div>
+      </div>
+    </div>
+
+    <!-- PLANOS -->
+    <div id="aba-planos" class="painel escondido">
+      <h2>Planos</h2>
+      <p class="sub">Escolha um plano para manter sua conta ativa. O pagamento é feito pelo link configurado pelo administrador.</p>
+      <div id="meuPlano"></div>
+      <div class="grid2" id="listaPlanos"></div>
+    </div>
+
+    <!-- AJUSTES -->
+    <div id="aba-ajustes" class="painel escondido">
+      <h2>Ajustes</h2>
+      <div class="card">
+        <h2>Precificação</h2>
+        <div class="grid2">
+          <div><label for="ajPla">PLA (R$/kg)</label><input id="ajPla" type="number" min="0" step="1"></div>
+          <div><label for="ajPetg">PETG (R$/kg)</label><input id="ajPetg" type="number" min="0" step="1"></div>
+          <div><label for="ajMaquina">Máquina (R$/hora)</label><input id="ajMaquina" type="number" min="0" step="0.5"></div>
+          <div><label for="ajMontagem">Montagem (R$)</label><input id="ajMontagem" type="number" min="0" step="0.5"></div>
+          <div><label for="ajMargem">Margem (ex.: 1,5)</label><input id="ajMargem" type="number" min="1" step="0.1"></div>
+          <div><label for="ajPerda">Perda (%)</label><input id="ajPerda" type="number" min="0" step="1"></div>
+          <div><label for="ajEmbalagem">Embalagem (R$)</label><input id="ajEmbalagem" type="number" min="0" step="0.1"></div>
+        </div>
+        <label for="ajCanais">Canais / Feiras (um por linha)</label>
+        <textarea id="ajCanais" rows="4" placeholder="Feira da Lua&#10;Hidrolândia&#10;Abadia&#10;Encomenda"></textarea>
+        <button class="btn" id="btnSalvarAjustes">Salvar ajustes</button>
+        <div id="msgAjustes"></div>
+      </div>
+
+      <div class="card">
+        <h2>Servidor de armazenamento</h2>
+        <p class="sub">Escolha onde seus dados ficam guardados. Você pode trocar quando quiser e migrar os dados sem perder nada.</p>
+        <label for="selServidor">Servidor atual</label>
+        <select id="selServidor">
+          <option value="local">Nuvem do app (navegador / local)</option>
+          <option value="drive">Google Drive (arquivo de backup JSON)</option>
+        </select>
+        <div class="linha">
+          <button class="btn teal" id="btnMigrarDados">Migrar dados para outro servidor</button>
+          <button class="btn sec" id="btnExportarBackup">Baixar backup (JSON)</button>
+          <button class="btn sec" id="btnImportarBackup">Restaurar backup</button>
+          <input type="file" id="inputBackup" accept=".json,application/json" class="escondido">
+        </div>
+        <div id="msgServidor"></div>
+        <p class="sub" style="margin-top:10px">No Google Drive: baixe o backup, guarde o arquivo na sua conta do Google Drive e restaure quando quiser — inclusive em outro aparelho.</p>
+      </div>
+
+      <div class="card" id="cardPagamento">
+        <h2>Pagamento dos planos</h2>
+        <p class="sub">O dono configura aqui o link de pagamento (ex.: InfinitePay). Deixe em branco para combinar o pagamento direto com o administrador.</p>
+        <label for="ajLinkPagamento">Link de pagamento (URL)</label>
+        <input id="ajLinkPagamento" type="url" placeholder="https://...">
+        <button class="btn" id="btnSalvarPagamento">Salvar link de pagamento</button>
+      </div>
+    </div>
+
+    <!-- CLIENTES (DONO) -->
+    <div id="aba-clientes" class="painel escondido">
+      <h2>Clientes</h2>
+      <div class="card">
+        <h2>Cadastrar cliente</h2>
+        <label for="cNome">Nome</label>
+        <input id="cNome" placeholder="Nome do cliente">
+        <label for="cEmail">E-mail</label>
+        <input id="cEmail" type="email" placeholder="cliente@email.com">
+        <label for="cSenha">Senha inicial</label>
+        <input id="cSenha" type="password" placeholder="Senha inicial">
+        <label for="cPlano">Plano</label>
+        <select id="cPlano"><option value="mensal">Mensal — R$ 29,90</option><option value="trimestral">Trimestral — R$ 79,90</option><option value="anual">Anual — R$ 289,90</option></select>
+        <button class="btn" id="btnCadastrarCliente">Cadastrar cliente</button>
+        <div id="msgCliente"></div>
+      </div>
+      <div class="card">
+        <h2>Clientes cadastrados</h2>
+        <div id="listaClientes"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>NVPrint3d Comercial — versão independente (PWA). Seus dados ficam no seu aparelho, salvo o backup que você exportar.</footer>
+<script src="app.js"></script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+</script>
+</body>
+</html>

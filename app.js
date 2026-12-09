@@ -1,0 +1,646 @@
+/* NVPrint3d Comercial — versão independente (PWA estático, pt-BR)
+   Dados salvos localmente no navegador (localStorage). Cada conta só vê os
+   próprios produtos, vendas e ajustes. Sem servidor próprio, sem Muse. */
+'use strict';
+
+/* ---------- utilidades ---------- */
+const $ = id => document.getElementById(id);
+const BRL = v => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const hojeISO = () => new Date().toISOString().slice(0, 10);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function mostrarMsg(el, texto, tipo) {
+  if (!el) return;
+  el.innerHTML = texto ? `<div class="${tipo || 'aviso'}">${esc(texto)}</div>` : '';
+}
+async function sha256(texto) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* ---------- armazenamento ---------- */
+const DB_KEY = 'nvprint3d_comercial_db_v1';
+const SESSAO_KEY = 'nvprint3d_comercial_sessao_v1';
+function carregarDB() {
+  try { return JSON.parse(localStorage.getItem(DB_KEY)) || { usuarios: [], donoId: null, linkPagamento: '' }; }
+  catch (e) { return { usuarios: [], donoId: null, linkPagamento: '' }; }
+}
+function salvarDB() { localStorage.setItem(DB_KEY, JSON.stringify(db)); }
+let db = carregarDB();
+let sessao = null; // { usuarioId }
+try { sessao = JSON.parse(localStorage.getItem(SESSAO_KEY)); } catch (e) {}
+function usuarioAtual() { return sessao ? db.usuarios.find(u => u.id === sessao.usuarioId) : null; }
+function ehDono() { return usuarioAtual() && db.donoId === usuarioAtual().id; }
+function novoUsuario(nome, email, senhaHash, papel) {
+  return {
+    id: uid(), nome, email: email.toLowerCase(), senhaHash, papel: papel || 'cliente',
+    ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'mensal', planoAte: null,
+    servidor: 'local',
+    ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
+    produtos: [], vendas: []
+  };
+}
+function novoProduto(d) {
+  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, estoque: +d.estoque || 0, fornecedor: d.fornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
+}
+
+/* ---------- autenticação ---------- */
+async function entrar() {
+  const email = $('loginEmail').value.trim().toLowerCase();
+  const senha = $('loginSenha').value;
+  const u = db.usuarios.find(x => x.email === email);
+  if (!u) return mostrarMsg($('msgLogin'), 'E-mail não encontrado. Peça ao dono do app para criar sua conta.', 'erro');
+  if (!u.ativo) return mostrarMsg($('msgLogin'), 'Sua conta está bloqueada. Fale com o administrador.', 'erro');
+  if (u.senhaHash !== await sha256(senha)) return mostrarMsg($('msgLogin'), 'Senha incorreta.', 'erro');
+  u.ultimoAcesso = new Date().toISOString();
+  sessao = { usuarioId: u.id };
+  localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
+  salvarDB();
+  mostrarTelaApp();
+}
+async function criarDono() {
+  if (db.donoId) return mostrarMsg($('msgLogin'), 'A conta do dono já existe.', 'erro');
+  const nome = $('donoNome').value.trim(), email = $('donoEmail').value.trim().toLowerCase(), senha = $('donoSenha').value;
+  if (!nome || !email || senha.length < 4) return mostrarMsg($('msgLogin'), 'Preencha nome, e-mail e uma senha com pelo menos 4 caracteres.', 'erro');
+  const dono = novoUsuario(nome, email, await sha256(senha), 'dono');
+  db.usuarios.push(dono); db.donoId = dono.id;
+  sessao = { usuarioId: dono.id };
+  localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
+  salvarDB();
+  mostrarTelaApp();
+}
+function sair() {
+  sessao = null; localStorage.removeItem(SESSAO_KEY);
+  $('telaApp').classList.add('escondido'); $('telaLogin').classList.remove('escondido');
+  $('btnSair').classList.add('escondido'); $('topoUsuario').textContent = '';
+}
+function mostrarTelaApp() {
+  const u = usuarioAtual();
+  if (!u) return;
+  $('telaLogin').classList.add('escondido');
+  $('telaApp').classList.remove('escondido');
+  $('btnSair').classList.remove('escondido');
+  $('topoUsuario').textContent = u.nome + (ehDono() ? ' (dono)' : '');
+  $('abaClientes').classList.toggle('escondido', !ehDono());
+  $('cardPagamento').style.display = ehDono() ? '' : 'none';
+  carregarAjustesNaTela();
+  mostrarAba('catalogo');
+  renderizarCatalogo();
+}
+
+/* ---------- navegação entre abas ---------- */
+function mostrarAba(nome) {
+  document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === nome));
+  document.querySelectorAll('#telaApp .painel').forEach(p => p.classList.add('escondido'));
+  const painel = $('aba-' + nome);
+  if (painel) painel.classList.remove('escondido');
+  if (nome === 'relatorio') renderizarRelatorio();
+  if (nome === 'planos') renderizarPlanos();
+  if (nome === 'clientes') renderizarClientes();
+}
+
+/* ---------- catálogo ---------- */
+let produtoEditandoId = null;
+let fotosTemporarias = [];
+function fotoPrincipal(p) { return (p.fotos && p.fotos[0]) || ''; }
+function renderizarCatalogo() {
+  const u = usuarioAtual(); if (!u) return;
+  const termo = ($('buscaTexto').value || '').toLowerCase();
+  const lista = u.produtos.filter(p => !termo || (p.nome + ' ' + p.categoria + ' ' + (p.descricao || '')).toLowerCase().includes(termo));
+  const el = $('listaProdutos');
+  if (!lista.length) { el.innerHTML = '<p class="sub">Nenhum produto cadastrado ainda. Toque em “+ Novo produto”.</p>'; return; }
+  el.innerHTML = lista.map(p => `
+    <div class="produto">
+      ${fotoPrincipal(p) ? `<img src="${fotoPrincipal(p)}" alt="">` : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>'}
+      <div class="info">
+        <strong>${esc(p.nome)}</strong> ${p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
+        <div class="preco">${BRL(p.preco)}</div>
+        <div class="meta">${esc(p.categoria || '')} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${p.estoque <= 2 ? 'estoque-baixo' : ''}">${p.estoque}</span></div>
+      </div>
+      <div class="linha">
+        <button class="btn sec peq" data-vender="${p.id}">Vender</button>
+        <button class="btn sec peq" data-editar="${p.id}">Editar</button>
+        <button class="btn peq perigo" data-excluir="${p.id}">Excluir</button>
+      </div>
+    </div>`).join('');
+  el.querySelectorAll('[data-vender]').forEach(b => b.onclick = () => venderRapido(b.dataset.vender));
+  el.querySelectorAll('[data-editar]').forEach(b => b.onclick = () => abrirFormProduto(b.dataset.editar));
+  el.querySelectorAll('[data-excluir]').forEach(b => b.onclick = () => {
+    if (!confirm('Excluir este produto?')) return;
+    u.produtos = u.produtos.filter(p => p.id !== b.dataset.excluir); salvarDB(); renderizarCatalogo();
+  });
+}
+function venderRapido(id) {
+  const u = usuarioAtual();
+  const p = u.produtos.find(x => x.id === id);
+  if (!p || p.estoque <= 0) return alert('Produto sem estoque.');
+  const canal = prompt('Canal / Feira da venda:', u.ajustes.canais[0] || 'Feira da Lua') || 'Feira da Lua';
+  p.estoque -= 1;
+  u.vendas.push({ id: uid(), produtoId: p.id, nome: p.nome, quantidade: 1, precoUnit: p.preco, total: p.preco, canal, data: hojeISO() });
+  salvarDB(); renderizarCatalogo();
+  alert('Venda registrada: ' + p.nome + ' — ' + BRL(p.preco) + ' (' + canal + ')');
+}
+function abrirFormProduto(id) {
+  const u = usuarioAtual();
+  produtoEditandoId = id || null;
+  const p = id ? u.produtos.find(x => x.id === id) : null;
+  $('tituloProduto').textContent = p ? 'Editar produto' : 'Novo produto';
+  $('pNome').value = p ? p.nome : '';
+  $('pTipo').value = p ? p.tipo : '3d';
+  $('pFilamento').value = p ? p.filamento : 'PLA';
+  $('pPeso').value = p ? p.peso : '';
+  $('pTempo').value = p ? p.tempo : '';
+  $('pCodigo').value = p ? p.codigo : '';
+  $('pCategoria').value = p ? p.categoria : '';
+  $('pPreco').value = p ? p.preco : '';
+  $('pEstoque').value = p ? p.estoque : '';
+  $('pFornecedor').value = p ? p.fornecedor : '';
+  $('pDescricao').value = p ? p.descricao : '';
+  fotosTemporarias = p ? [...p.fotos] : [];
+  renderizarGaleriaForm();
+  mostrarAba('produto');
+}
+function renderizarGaleriaForm() {
+  const g = $('galeriaProduto');
+  g.innerHTML = fotosTemporarias.map((f, i) => `
+    <div class="foto ${i === 0 ? 'principal' : ''}">
+      <img src="${f}" alt="Foto ${i + 1}">
+      <button class="x" data-remover-foto="${i}" title="Remover">×</button>
+      <button class="estrela" data-principal-foto="${i}" title="Tornar principal">${i === 0 ? '★' : '☆'}</button>
+    </div>`).join('');
+  g.querySelectorAll('[data-remover-foto]').forEach(b => b.onclick = () => { fotosTemporarias.splice(+b.dataset.removerFoto, 1); renderizarGaleriaForm(); });
+  g.querySelectorAll('[data-principal-foto]').forEach(b => b.onclick = () => { const f = fotosTemporarias.splice(+b.dataset.principalFoto, 1)[0]; fotosTemporarias.unshift(f); renderizarGaleriaForm(); });
+}
+function salvarProduto() {
+  const u = usuarioAtual();
+  const nome = $('pNome').value.trim();
+  const preco = parseFloat($('pPreco').value) || 0;
+  if (!nome) return alert('Informe o nome do produto.');
+  if (fotosTemporarias.length > 10) return alert('No máximo 10 fotos por produto.');
+  const dados = {
+    nome, tipo: $('pTipo').value, filamento: $('pFilamento').value,
+    peso: parseFloat($('pPeso').value) || 0, tempo: parseFloat($('pTempo').value) || 0,
+    codigo: $('pCodigo').value.trim(), categoria: $('pCategoria').value.trim(),
+    preco, estoque: parseInt($('pEstoque').value) || 0, fornecedor: $('pFornecedor').value.trim(),
+    descricao: $('pDescricao').value.trim(), fotos: [...fotosTemporarias]
+  };
+  if (produtoEditandoId) {
+    const p = u.produtos.find(x => x.id === produtoEditandoId);
+    Object.assign(p, dados);
+  } else {
+    u.produtos.push(novoProduto(dados));
+  }
+  salvarDB(); mostrarAba('catalogo'); renderizarCatalogo();
+}
+async function adicionarFotos(arquivos) {
+  for (const arq of [...arquivos].slice(0, 10 - fotosTemporarias.length)) {
+    const dataUrl = await reduzirImagem(arq, 900);
+    if (dataUrl) fotosTemporarias.push(dataUrl);
+  }
+  renderizarGaleriaForm();
+}
+function reduzirImagem(arquivo, maxLado) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const escala = Math.min(1, maxLado / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * escala); canvas.height = Math.round(img.height * escala);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      res(canvas.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => res(null);
+    img.src = URL.createObjectURL(arquivo);
+  });
+}
+
+/* ---------- busca por foto (comparação de cores) ---------- */
+function histograma(img) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32; canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0, 32, 32);
+  const d = ctx.getImageData(0, 0, 32, 32).data;
+  const h = new Array(64).fill(0);
+  for (let i = 0; i < d.length; i += 4) {
+    const idx = ((d[i] >> 6) << 4) | ((d[i + 1] >> 6) << 2) | (d[i + 2] >> 6);
+    h[idx]++;
+  }
+  const total = d.length / 4;
+  return h.map(v => v / total);
+}
+function similaridade(h1, h2) {
+  let soma = 0;
+  for (let i = 0; i < h1.length; i++) soma += Math.min(h1[i], h2[i]);
+  return Math.round(soma * 100);
+}
+function carregarImagemDataUrl(dataUrl) {
+  return new Promise((res, rej) => { const img = new Image(); img.onload = () => res(img); img.onerror = rej; img.src = dataUrl; });
+}
+async function buscarPorFoto(arquivo) {
+  const u = usuarioAtual();
+  const comFoto = u.produtos.filter(p => p.fotos && p.fotos.length);
+  const el = $('resultadoFoto');
+  if (!comFoto.length) { el.innerHTML = '<div class="aviso">Nenhum produto com foto cadastrado para comparar.</div>'; return; }
+  el.innerHTML = '<p class="sub">Comparando a foto com o catálogo...</p>';
+  const dataUrl = await reduzirImagem(arquivo, 400);
+  const imgBusca = await carregarImagemDataUrl(dataUrl);
+  const hBusca = histograma(imgBusca);
+  const resultados = [];
+  for (const p of comFoto) {
+    const imgP = await carregarImagemDataUrl(p.fotos[0]);
+    resultados.push({ p, sim: similaridade(hBusca, histograma(imgP)) });
+  }
+  resultados.sort((a, b) => b.sim - a.sim);
+  el.innerHTML = '<h2>Resultados da busca por foto</h2>' + resultados.slice(0, 5).map(r => `
+    <div class="produto">
+      ${fotoPrincipal(r.p) ? `<img src="${fotoPrincipal(r.p)}" alt="">` : ''}
+      <div class="info"><strong>${esc(r.p.nome)}</strong>
+        <div class="preco">${BRL(r.p.preco)}</div>
+        <div class="meta">Similaridade: ${r.sim}% · Estoque: ${r.p.estoque} · ${esc(r.p.categoria || '')}</div>
+      </div>
+      <button class="btn sec peq" data-ver="${r.p.id}">Ver produto</button>
+    </div>`).join('');
+  el.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => abrirFormProduto(b.dataset.ver));
+}
+
+/* ---------- identificação pela foto ---------- */
+async function identificarPelaFoto(arquivo) {
+  const u = usuarioAtual();
+  const el = $('resultadoFoto');
+  let codigo = '';
+  if ('BarcodeDetector' in window) {
+    try {
+      const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'code_128'] });
+      const codigos = await detector.detect(await createImageBitmap(arquivo));
+      if (codigos.length) codigo = codigos[0].rawValue;
+    } catch (e) { /* sem detecção: segue sem código */ }
+  }
+  const existente = codigo ? u.produtos.find(p => p.codigo === codigo) : null;
+  if (existente) {
+    el.innerHTML = `<div class="aviso">Código ${esc(codigo)} já está no catálogo: <strong>${esc(existente.nome)}</strong>.</div>`;
+    abrirFormProduto(existente.id);
+    return;
+  }
+  const nomeBase = (arquivo.name || '').replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+  const dataUrl = await reduzirImagem(arquivo, 900);
+  abrirFormProduto(null);
+  if (nomeBase) $('pNome').value = nomeBase;
+  if (codigo) $('pCodigo').value = codigo;
+  $('pTipo').value = 'outro';
+  if (dataUrl) { fotosTemporarias = [dataUrl]; renderizarGaleriaForm(); }
+  alert('Foto analisada. Confira os dados, complete o preço e o estoque e salve o produto.' + (codigo ? ' Código de barras lido: ' + codigo + '.' : ''));
+}
+
+/* ---------- código de barras ---------- */
+let streamCamera = null, loopLeitura = null;
+async function iniciarCamera() {
+  try {
+    streamCamera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    $('camera').srcObject = streamCamera;
+    mostrarMsg($('msgCodigo'), 'Câmera ligada. Aponte para o código de barras.', 'ok');
+    if ('BarcodeDetector' in window) {
+      const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'code_128'] });
+      loopLeitura = setInterval(async () => {
+        try {
+          const achados = await detector.detect($('camera'));
+          if (achados.length) { pararCamera(); buscarCodigo(achados[0].rawValue); }
+        } catch (e) {}
+      }, 500);
+    } else {
+      mostrarMsg($('msgCodigo'), 'Este navegador não detecta código pela câmera. Digite o código manualmente abaixo.', 'aviso');
+    }
+  } catch (e) {
+    mostrarMsg($('msgCodigo'), 'Não consegui abrir a câmera. Verifique a permissão ou digite o código manualmente.', 'erro');
+  }
+}
+function pararCamera() {
+  if (loopLeitura) clearInterval(loopLeitura);
+  if (streamCamera) { streamCamera.getTracks().forEach(t => t.stop()); streamCamera = null; }
+  $('camera').srcObject = null;
+}
+function buscarCodigo(codigo) {
+  const u = usuarioAtual();
+  codigo = (codigo || '').trim();
+  const el = $('resultadoCodigo');
+  if (!codigo) { el.innerHTML = '<div class="erro">Informe um código.</div>'; return; }
+  const p = u.produtos.find(x => x.codigo === codigo);
+  if (p) {
+    el.innerHTML = `<div class="ok">Código ${esc(codigo)} encontrado no catálogo.</div>
+      <div class="produto"><div class="info"><strong>${esc(p.nome)}</strong><div class="preco">${BRL(p.preco)}</div><div class="meta">Estoque: ${p.estoque}</div></div>
+      <button class="btn sec peq" id="btnAbrirProdutoCodigo">Abrir produto</button></div>`;
+    $('btnAbrirProdutoCodigo').onclick = () => abrirFormProduto(p.id);
+  } else {
+    el.innerHTML = `<div class="aviso">Código ${esc(codigo)} não está no catálogo.</div>
+      <button class="btn" id="btnCadastrarCodigo">Cadastrar produto com este código</button>`;
+    $('btnCadastrarCodigo').onclick = () => { abrirFormProduto(null); $('pCodigo').value = codigo; };
+  }
+}
+
+/* ---------- importar NF-e (XML) ---------- */
+function importarNfe(arquivo) {
+  const leitor = new FileReader();
+  leitor.onload = () => {
+    const xml = new DOMParser().parseFromString(leitor.result, 'text/xml');
+    const itens = [...xml.getElementsByTagName('det')].map(det => {
+      const prod = det.getElementsByTagName('prod')[0];
+      const txt = tag => prod.getElementsByTagName(tag)[0]?.textContent || '';
+      return { nome: txt('xProd'), codigo: txt('cEAN') || txt('cBarra') || '', qtd: txt('qCom'), custo: txt('vUnCom'), fornecedor: xml.getElementsByTagName('xNome')[0]?.textContent || '' };
+    });
+    const el = $('resultadoNfe');
+    if (!itens.length) { el.innerHTML = '<div class="erro">Nenhum item encontrado neste XML.</div>'; return; }
+    el.innerHTML = `<div class="ok">${itens.length} item(ns) encontrado(s).</div>
+      <table><tr><th>Produto</th><th>Código</th><th>Qtd</th><th>Custo unit.</th><th></th></tr>
+      ${itens.map((it, i) => `<tr><td>${esc(it.nome)}</td><td>${esc(it.codigo)}</td><td>${esc(it.qtd)}</td><td>${BRL(parseFloat(it.custo) || 0)}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`).join('')}</table>`;
+    el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
+      const it = itens[+b.dataset.nfe];
+      abrirFormProduto(null);
+      $('pNome').value = it.nome; $('pCodigo').value = it.codigo;
+      $('pFornecedor').value = it.fornecedor; $('pTipo').value = 'outro';
+      $('pEstoque').value = Math.round(parseFloat(it.qtd) || 0);
+      alert('Item da nota pré-preenchido. Informe o preço de venda e salve.');
+    });
+  };
+  leitor.readAsText(arquivo);
+}
+
+/* ---------- precificação ---------- */
+function calcularPreco() {
+  const u = usuarioAtual();
+  const a = u.ajustes;
+  const filamento = $('calcFilamento').value;
+  const precoKg = filamento === 'PETG' ? a.petg : a.pla;
+  const peso = parseFloat($('calcPeso').value) || 0;
+  const tempo = parseFloat($('calcTempo').value) || 0;
+  const comMontagem = $('calcMontagem').value === 'sim';
+  const material = (peso / 1000) * precoKg * (1 + a.perda / 100);
+  const maquina = tempo * a.maquina;
+  const montagem = comMontagem ? a.montagem : 0;
+  const custo = material + maquina + montagem + a.embalagem;
+  const preco = Math.ceil((custo * a.margem) / 5) * 5;
+  return { material, maquina, montagem, custo, preco, lucro: preco - custo };
+}
+function mostrarCalculo() {
+  const r = calcularPreco();
+  $('resultadoCalc').innerHTML = `
+    <table>
+      <tr><td>Material</td><td>${BRL(r.material)}</td></tr>
+      <tr><td>Máquina / energia</td><td>${BRL(r.maquina)}</td></tr>
+      <tr><td>Montagem</td><td>${BRL(r.montagem)}</td></tr>
+      <tr><td>Custo total</td><td>${BRL(r.custo)}</td></tr>
+      <tr><td><strong>Preço de venda sugerido</strong></td><td><strong>${BRL(r.preco)}</strong></td></tr>
+      <tr><td>Lucro estimado</td><td>${BRL(r.lucro)}</td></tr>
+    </table>`;
+  $('btnSalvarCalc').classList.remove('escondido');
+  window._ultimoCalc = r;
+}
+function salvarCalculoComoProduto() {
+  const r = window._ultimoCalc; if (!r) return;
+  abrirFormProduto(null);
+  $('pPreco').value = r.preco;
+  $('pFilamento').value = $('calcFilamento').value;
+  $('pPeso').value = $('calcPeso').value;
+  $('pTempo').value = $('calcTempo').value;
+  alert('Preço calculado aplicado. Complete o nome e salve o produto.');
+}
+
+/* ---------- relatórios e vendas ---------- */
+function renderizarRelatorio() {
+  const u = usuarioAtual(); if (!u) return;
+  const sel = $('vendaProduto');
+  sel.innerHTML = u.produtos.map(p => `<option value="${p.id}">${esc(p.nome)} — ${BRL(p.preco)} (estoque ${p.estoque})</option>`).join('');
+  $('listaCanais').innerHTML = u.ajustes.canais.map(c => `<option value="${esc(c)}">`).join('');
+  if (!$('relInicio').value) { const d = new Date(); $('relInicio').value = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); $('relFim').value = hojeISO(); }
+  if (!$('vendaData').value) $('vendaData').value = hojeISO();
+  gerarRelatorio();
+  $('listaVendas').innerHTML = u.vendas.length ? u.vendas.slice().reverse().map(v => `
+    <div class="produto"><div class="info"><strong>${esc(v.nome)}</strong> × ${v.quantidade}
+      <div class="meta">${esc(v.canal)} · ${v.data}</div></div>
+      <div class="preco">${BRL(v.total)}</div>
+      <button class="btn sec peq" data-excluir-venda="${v.id}">Excluir</button></div>`).join('')
+    : '<p class="sub">Nenhuma venda registrada.</p>';
+  document.querySelectorAll('[data-excluir-venda]').forEach(b => b.onclick = () => {
+    const v = u.vendas.find(x => x.id === b.dataset.excluirVenda);
+    if (v) { const p = u.produtos.find(x => x.id === v.produtoId); if (p) p.estoque += v.quantidade; u.vendas = u.vendas.filter(x => x.id !== v.id); salvarDB(); renderizarRelatorio(); }
+  });
+}
+function gerarRelatorio() {
+  const u = usuarioAtual();
+  const ini = $('relInicio').value, fim = $('relFim').value;
+  const vendas = u.vendas.filter(v => v.data >= ini && v.data <= fim);
+  const total = vendas.reduce((s, v) => s + v.total, 0);
+  const porCanal = {};
+  vendas.forEach(v => { porCanal[v.canal] = (porCanal[v.canal] || 0) + v.total; });
+  const max = Math.max(1, ...Object.values(porCanal));
+  $('resultadoRelatorio').innerHTML = `
+    <p><strong>Total no período: ${BRL(total)}</strong> · ${vendas.length} venda(s) · Ticket médio: ${BRL(vendas.length ? total / vendas.length : 0)}</p>
+    ${Object.entries(porCanal).map(([c, v]) => `<div>${esc(c)} — ${BRL(v)}</div><div class="barra"><div style="width:${Math.round(v / max * 100)}%"></div></div>`).join('') || '<p class="sub">Sem vendas no período.</p>'}`;
+}
+function registrarVenda() {
+  const u = usuarioAtual();
+  const p = u.produtos.find(x => x.id === $('vendaProduto').value);
+  if (!p) return mostrarMsg($('msgVenda'), 'Cadastre um produto primeiro.', 'erro');
+  const qtd = parseInt($('vendaQtd').value) || 1;
+  if (qtd > p.estoque) return mostrarMsg($('msgVenda'), 'Quantidade maior que o estoque (' + p.estoque + ').', 'erro');
+  const canal = $('vendaCanal').value.trim() || 'Feira da Lua';
+  p.estoque -= qtd;
+  u.vendas.push({ id: uid(), produtoId: p.id, nome: p.nome, quantidade: qtd, precoUnit: p.preco, total: p.preco * qtd, canal, data: $('vendaData').value || hojeISO() });
+  salvarDB(); renderizarRelatorio();
+  mostrarMsg($('msgVenda'), 'Venda registrada: ' + p.nome + ' × ' + qtd + ' — ' + BRL(p.preco * qtd) + '.', 'ok');
+}
+
+/* ---------- planos ---------- */
+const PLANOS = {
+  mensal: { nome: 'Mensal', preco: 29.90, dias: 30 },
+  trimestral: { nome: 'Trimestral', preco: 79.90, dias: 90 },
+  anual: { nome: 'Anual', preco: 289.90, dias: 365 }
+};
+function renderizarPlanos() {
+  const u = usuarioAtual(); if (!u) return;
+  const plano = PLANOS[u.plano] || PLANOS.mensal;
+  $('meuPlano').innerHTML = `<div class="card"><strong>Seu plano atual:</strong> <span class="badge plano">${esc(plano.nome)}</span> ${u.planoAte ? '· válido até ' + u.planoAte : '· sem vencimento registrado'}</div>`;
+  $('listaPlanos').innerHTML = Object.entries(PLANOS).map(([chave, p]) => `
+    <div class="card">
+      <h2>${p.nome}</h2>
+      <p style="font-size:24px;font-weight:800;color:var(--teal)">${BRL(p.preco)}</p>
+      <p class="sub">${p.dias === 30 ? 'por mês' : p.dias === 90 ? 'a cada 3 meses' : 'por ano'}</p>
+      <button class="btn" data-contratar="${chave}" style="width:100%">${u.plano === chave ? 'Plano atual' : 'Contratar'}</button>
+    </div>`).join('');
+  document.querySelectorAll('[data-contratar]').forEach(b => b.onclick = () => contratarPlano(b.dataset.contratar));
+}
+function contratarPlano(chave) {
+  const u = usuarioAtual();
+  const p = PLANOS[chave];
+  if (db.linkPagamento) {
+    // Com link de pagamento, o plano só é ativado pelo dono após confirmar o pagamento.
+    const url = db.linkPagamento + (db.linkPagamento.includes('?') ? '&' : '?') + 'plano=' + chave;
+    if (confirm('Você será levado ao pagamento do plano ' + p.nome + ' (' + BRL(p.preco) + '). Continuar?')) window.open(url, '_blank');
+    alert('Após a confirmação do pagamento, o administrador ativa o seu plano ' + p.nome + '.');
+    return;
+  }
+  // Sem link configurado, o pagamento é combinado direto com o administrador:
+  // registra a escolha e o vencimento; o dono confirma e pode bloquear se não pagar.
+  u.plano = chave;
+  const ate = new Date(); ate.setDate(ate.getDate() + p.dias);
+  u.planoAte = ate.toISOString().slice(0, 10);
+  salvarDB(); renderizarPlanos();
+  alert('Plano ' + p.nome + ' selecionado, válido até ' + u.planoAte + '. Combine o pagamento com o administrador.');
+}
+
+/* ---------- ajustes ---------- */
+function carregarAjustesNaTela() {
+  const u = usuarioAtual(); if (!u) return;
+  const a = u.ajustes;
+  $('ajPla').value = a.pla; $('ajPetg').value = a.petg; $('ajMaquina').value = a.maquina;
+  $('ajMontagem').value = a.montagem; $('ajMargem').value = a.margem; $('ajPerda').value = a.perda;
+  $('ajEmbalagem').value = a.embalagem; $('ajCanais').value = a.canais.join('\n');
+  $('selServidor').value = u.servidor || 'local';
+  $('ajLinkPagamento').value = db.linkPagamento || '';
+}
+function salvarAjustes() {
+  const u = usuarioAtual(); const a = u.ajustes;
+  a.pla = parseFloat($('ajPla').value) || 120; a.petg = parseFloat($('ajPetg').value) || 80;
+  a.maquina = parseFloat($('ajMaquina').value) || 5; a.montagem = parseFloat($('ajMontagem').value) || 0;
+  a.margem = parseFloat($('ajMargem').value) || 1.5; a.perda = parseFloat($('ajPerda').value) || 0;
+  a.embalagem = parseFloat($('ajEmbalagem').value) || 0;
+  a.canais = $('ajCanais').value.split('\n').map(s => s.trim()).filter(Boolean);
+  u.servidor = $('selServidor').value;
+  salvarDB(); mostrarMsg($('msgAjustes'), 'Ajustes salvos.', 'ok');
+}
+
+/* ---------- servidor e migração de dados ---------- */
+function exportarBackup() {
+  const u = usuarioAtual();
+  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas };
+  const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'backup-nvprint3d-' + u.email.replace(/[^a-z0-9]/gi, '_') + '.json';
+  a.click();
+}
+function importarBackup(arquivo) {
+  const leitor = new FileReader();
+  leitor.onload = () => {
+    try {
+      const dados = JSON.parse(leitor.result);
+      if (!dados.produtos || !dados.vendas) throw new Error('formato inválido');
+      const u = usuarioAtual();
+      if (!confirm('Restaurar o backup? Os dados atuais (produtos, vendas e ajustes) serão substituídos.')) return;
+      u.produtos = dados.produtos; u.vendas = dados.vendas;
+      if (dados.ajustes) u.ajustes = dados.ajustes;
+      salvarDB(); carregarAjustesNaTela(); renderizarCatalogo();
+      mostrarMsg($('msgServidor'), 'Backup restaurado: ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s).', 'ok');
+    } catch (e) { mostrarMsg($('msgServidor'), 'Arquivo de backup inválido.', 'erro'); }
+  };
+  leitor.readAsText(arquivo);
+}
+function migrarDados() {
+  const u = usuarioAtual();
+  const origem = u.servidor === 'drive' ? 'Google Drive' : 'nuvem do app';
+  const destino = u.servidor === 'drive' ? 'nuvem do app' : 'Google Drive';
+  if (!confirm('Migrar seus dados de ' + origem + ' para ' + destino + '?\n\nSerão migrados ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s). A origem não será apagada.')) return;
+  if (u.servidor === 'local') {
+    // local -> Drive: baixa o arquivo para guardar no Drive
+    exportarBackup();
+    u.servidor = 'drive'; salvarDB(); carregarAjustesNaTela();
+    mostrarMsg($('msgServidor'), 'Migração para o Google Drive concluída: backup baixado com ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s). Guarde o arquivo na sua conta do Google Drive.', 'ok');
+  } else {
+    // Drive -> nuvem: pede o arquivo do Drive para importar
+    mostrarMsg($('msgServidor'), 'Para migrar do Google Drive para a nuvem, escolha o arquivo de backup do seu Drive.', 'aviso');
+    $('inputBackup').click();
+    const aoImportar = () => { u.servidor = 'local'; salvarDB(); carregarAjustesNaTela(); mostrarMsg($('msgServidor'), 'Migração para a nuvem concluída.', 'ok'); $('inputBackup').removeEventListener('change', aoImportar); };
+    $('inputBackup').addEventListener('change', aoImportar);
+  }
+}
+
+/* ---------- painel do dono: clientes ---------- */
+function renderizarClientes() {
+  const el = $('listaClientes');
+  const clientes = db.usuarios.filter(u => u.papel !== 'dono');
+  const dono = db.usuarios.find(u => u.id === db.donoId);
+  el.innerHTML = (dono ? `<p class="sub">Dono: ${esc(dono.nome)} (${esc(dono.email)})</p>` : '') +
+    (clientes.length ? clientes.map(c => {
+      const totalVendas = c.vendas.reduce((s, v) => s + v.total, 0);
+      return `<div class="produto"><div class="info">
+        <strong>${esc(c.nome)}</strong> · ${esc(c.email)}<br>
+        <span class="badge ${c.ativo ? 'ativo' : 'bloqueado'}">${c.ativo ? 'Ativo' : 'Bloqueado'}</span>
+        <span class="badge plano">${esc((PLANOS[c.plano] || {}).nome || c.plano)}${c.planoAte ? ' até ' + c.planoAte : ''}</span>
+        <div class="meta">${c.produtos.length} produto(s) · ${c.vendas.length} venda(s) · ${BRL(totalVendas)} · último acesso: ${c.ultimoAcesso ? new Date(c.ultimoAcesso).toLocaleString('pt-BR') : 'nunca'}</div>
+      </div>
+      <div class="linha">
+        <button class="btn sec peq" data-bloquear="${c.id}">${c.ativo ? 'Bloquear' : 'Liberar'}</button>
+        <button class="btn sec peq" data-senha="${c.id}">Redefinir senha</button>
+      </div></div>`;
+    }).join('') : '<p class="sub">Nenhum cliente cadastrado ainda.</p>');
+  el.querySelectorAll('[data-bloquear]').forEach(b => b.onclick = () => {
+    const c = db.usuarios.find(x => x.id === b.dataset.bloquear);
+    c.ativo = !c.ativo; salvarDB(); renderizarClientes();
+  });
+  el.querySelectorAll('[data-senha]').forEach(b => b.onclick = async () => {
+    const nova = prompt('Nova senha para o cliente:');
+    if (!nova || nova.length < 4) return alert('Senha com pelo menos 4 caracteres.');
+    const c = db.usuarios.find(x => x.id === b.dataset.senha);
+    c.senhaHash = await sha256(nova); salvarDB();
+    alert('Senha redefinida para ' + c.email + '.');
+  });
+}
+async function cadastrarCliente() {
+  const nome = $('cNome').value.trim(), email = $('cEmail').value.trim().toLowerCase(), senha = $('cSenha').value;
+  if (!nome || !email || senha.length < 4) return mostrarMsg($('msgCliente'), 'Preencha nome, e-mail e senha (mín. 4 caracteres).', 'erro');
+  if (db.usuarios.some(u => u.email === email)) return mostrarMsg($('msgCliente'), 'Já existe uma conta com este e-mail.', 'erro');
+  const c = novoUsuario(nome, email, await sha256(senha), 'cliente');
+  c.plano = $('cPlano').value;
+  const ate = new Date(); ate.setDate(ate.getDate() + PLANOS[c.plano].dias);
+  c.planoAte = ate.toISOString().slice(0, 10);
+  db.usuarios.push(c); salvarDB();
+  $('cNome').value = ''; $('cEmail').value = ''; $('cSenha').value = '';
+  mostrarMsg($('msgCliente'), 'Cliente cadastrado: ' + email + ' (plano ' + PLANOS[c.plano].nome + ').', 'ok');
+  renderizarClientes();
+}
+
+/* ---------- inicialização / eventos ---------- */
+function ligarEventos() {
+  $('btnEntrar').onclick = entrar;
+  $('loginSenha').addEventListener('keydown', e => { if (e.key === 'Enter') entrar(); });
+  $('linkCriarDono').onclick = e => { e.preventDefault(); $('cardCriarDono').classList.remove('escondido'); };
+  $('btnCriarDono').onclick = criarDono;
+  $('btnSair').onclick = sair;
+  document.querySelectorAll('#abas button').forEach(b => b.onclick = () => mostrarAba(b.dataset.aba));
+  $('buscaTexto').addEventListener('input', renderizarCatalogo);
+  $('btnNovoProduto').onclick = () => abrirFormProduto(null);
+  $('btnCancelarProduto').onclick = () => { mostrarAba('catalogo'); renderizarCatalogo(); };
+  $('btnSalvarProduto').onclick = salvarProduto;
+  $('pTipo').onchange = () => { $('campos3d').style.display = $('pTipo').value === '3d' ? '' : 'none'; };
+  $('btnFotoCamera').onclick = () => $('inputFotoCamera').click();
+  $('btnFotoGaleria').onclick = () => $('inputFotoGaleria').click();
+  $('inputFotoCamera').onchange = e => adicionarFotos(e.target.files);
+  $('inputFotoGaleria').onchange = e => adicionarFotos(e.target.files);
+  $('btnBuscarFoto').onclick = () => $('inputBuscarFoto').click();
+  $('inputBuscarFoto').onchange = e => { if (e.target.files[0]) buscarPorFoto(e.target.files[0]); };
+  $('btnIdentificarFoto').onclick = () => $('inputIdentificarFoto').click();
+  $('inputIdentificarFoto').onchange = e => { if (e.target.files[0]) identificarPelaFoto(e.target.files[0]); };
+  $('btnLerCodigo').onclick = () => mostrarAba('codigo');
+  $('btnIniciarCamera').onclick = iniciarCamera;
+  $('btnPararCamera').onclick = pararCamera;
+  $('btnBuscarCodigo').onclick = () => buscarCodigo($('codigoManual').value);
+  $('btnVoltarCodigo').onclick = () => { pararCamera(); mostrarAba('catalogo'); };
+  $('btnImportarNfe').onclick = () => mostrarAba('nfe');
+  $('btnVoltarNfe').onclick = () => mostrarAba('precificacao');
+  $('inputNfe').onchange = e => { if (e.target.files[0]) importarNfe(e.target.files[0]); };
+  $('btnCalcular').onclick = mostrarCalculo;
+  $('btnSalvarCalc').onclick = salvarCalculoComoProduto;
+  $('btnGerarRelatorio').onclick = gerarRelatorio;
+  $('btnRegistrarVenda').onclick = registrarVenda;
+  $('btnSalvarAjustes').onclick = salvarAjustes;
+  $('btnSalvarPagamento').onclick = () => { db.linkPagamento = $('ajLinkPagamento').value.trim(); salvarDB(); alert('Link de pagamento salvo.'); };
+  $('btnExportarBackup').onclick = exportarBackup;
+  $('btnImportarBackup').onclick = () => $('inputBackup').click();
+  $('inputBackup').onchange = e => { if (e.target.files[0]) importarBackup(e.target.files[0]); };
+  $('btnMigrarDados').onclick = migrarDados;
+  $('btnCadastrarCliente').onclick = cadastrarCliente;
+}
+document.addEventListener('DOMContentLoaded', () => {
+  ligarEventos();
+  if (db.donoId) $('cardCriarDono').classList.add('escondido');
+  if (usuarioAtual()) mostrarTelaApp();
+});
