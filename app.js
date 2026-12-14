@@ -307,8 +307,10 @@ function converterPacotesAutomatico(u) {
   });
   return converteu;
 }
+let imagensAutoDisparadas = false;
 function renderizarCatalogo() {
   const u = usuarioAtual(); if (!u) return;
+  if (!imagensAutoDisparadas) { imagensAutoDisparadas = true; typeof setTimeout !== 'undefined' && setTimeout(buscarImagensAutomaticamente, 800); }
   atualizarBadgeCarrinho();
   // Pacotes antigos (CX.C/12 etc.) convertem sozinhos p/ unidade
   const converteuPacotes = converterPacotesAutomatico(u);
@@ -930,21 +932,31 @@ async function buscarImagemProduto(prod) {
   }
   return null;
 }
-async function buscarImagensImportados(el) {
-  const u = garantirNfe(usuarioAtual());
-  const alvos = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e') && !(x.fotos && x.fotos.length));
-  if (!alvos.length) { el.innerHTML = '<div class="aviso">Nenhum produto importado sem foto.</div>' + botoesNfeHTML(u); ligarBotoesNfe(el); return; }
+let buscandoImagens = false;
+async function buscarImagensImportados(el, automatico) {
+  if (buscandoImagens) return;
+  const u = garantirNfe(usuarioAtual()); if (!u) return;
+  const alvos = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e') && !(x.fotos && x.fotos.length) && (!automatico || !x.fotoBuscaTentadaEm));
+  const progresso = el || $('progressoImagens');
+  if (!alvos.length) { if (!automatico && el) { el.innerHTML = '<div class="aviso">Nenhum produto importado sem foto.</div>' + botoesNfeHTML(u); ligarBotoesNfe(el); } return; }
+  buscandoImagens = true;
   let achadas = 0, semFoto = 0;
-  for (let i = 0; i < alvos.length; i++) {
-    el.innerHTML = `<div class="aviso">Buscando imagens… ${i + 1}/${alvos.length} (${achadas} achadas). Pode continuar usando o app.</div>`;
-    const r = await buscarImagemProduto(alvos[i]);
-    if (r) { alvos[i].fotos = [r.url]; alvos[i].fotoFonte = r.fonte; achadas++; salvarDB(); }
-    else semFoto++;
-  }
+  try {
+    for (let i = 0; i < alvos.length; i++) {
+      if (progresso) progresso.innerHTML = `<div class="aviso">🖼 Buscando imagens automáticas… ${i + 1}/${alvos.length} (${achadas} achadas). Só produtos sem foto; foto manual nunca é trocada. Pode continuar usando o app.</div>`;
+      const r = await buscarImagemProduto(alvos[i]);
+      alvos[i].fotoBuscaTentadaEm = new Date().toISOString();
+      if (r && !(alvos[i].fotos && alvos[i].fotos.length)) { alvos[i].fotos = [r.url]; alvos[i].fotoFonte = r.fonte; achadas++; }
+      else semFoto++;
+      salvarDB();
+    }
+  } finally { buscandoImagens = false; }
   renderizarCatalogo();
-  el.innerHTML = `<div class="${achadas ? 'ok' : 'aviso'}">Imagens: ${achadas} produto(s) com foto automática (fonte gravada em cada produto), ${semFoto} sem foto nas fontes livres — esses dá para fotografar no cadastro. Confira se a imagem ilustrativa combina com o produto.</div>` + botoesNfeHTML(u);
-  ligarBotoesNfe(el);
+  const resumo = `<div class="${achadas ? 'ok' : 'aviso'}">🖼 Imagens automáticas: ${achadas} produto(s) ganharam foto (busca por código de barras/nome, fonte gravada), ${semFoto} sem foto nas fontes livres — fotografe no cadastro se quiser. Confira se a imagem combina.</div>`;
+  if (automatico) { const pr = $('progressoImagens'); if (pr) pr.innerHTML = resumo; }
+  else if (el) { el.innerHTML = resumo + botoesNfeHTML(u); ligarBotoesNfe(el); }
 }
+function buscarImagensAutomaticamente() { buscarImagensImportados(null, true); }
 function garantirNfe(u) { if (!Array.isArray(u.nfeImportadas)) u.nfeImportadas = []; if (!('ultimaImportacaoNfe' in u)) u.ultimaImportacaoNfe = null; return u; }
 function botoesNfeHTML(u) {
   garantirNfe(u);
@@ -1096,7 +1108,7 @@ async function importarNfe(arquivos) {
     salvarDB(); renderizarCatalogo();
     ev.target.textContent = 'Importado ✓';
     $('msgImportacaoNfe').innerHTML = `<div class="${barrados ? 'aviso' : 'ok'}">Importação concluída uma única vez: ${novos} novos · ${somados} estoque somado${barrados ? ' · ' + barrados + ' barrados pelo limite do plano Grátis (30 produtos)' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo. Errou? Use "Desfazer última importação" abaixo.</div>`;
-    const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el);
+    const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el); buscarImagensAutomaticamente();
   };
   el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
     const it = itens[+b.dataset.nfe]; abrirFormProduto(null);
