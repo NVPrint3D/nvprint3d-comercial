@@ -269,12 +269,41 @@ function excluirSelecionados() {
   salvarDB(); renderizarCatalogo();
 }
 function fotoPrincipal(p) { return (p.fotos && p.fotos[0]) || ''; }
+/* Conversão automática dos pacotes importados ANTES da função existir
+   (foto do Marco: caixa c/12 com estoque 1 e preço da caixa R$ 53,87).
+   Roda ao abrir o catálogo, uma única vez por produto: estoque vira
+   unidades, custo e preço por unidade, preço do pacote preservado ao
+   lado. Edição manual no cadastro (pacoteManual) é respeitada. */
+function converterPacotesAutomatico(u) {
+  let converteu = 0;
+  (u.produtos || []).forEach(p => {
+    if (p.tipo === '3d' || p.pacoteManual || p.pacoteConvertido) return;
+    if (!(p.descricao || '').startsWith('Importado NF-e')) return;
+    if ((p.unidadesPacote || 1) > 1) { p.pacoteConvertido = true; return; }
+    const un = detectarUnidadesPacote(p.nome);
+    if (un <= 1) return;
+    const custoPacote = (p.custoPacote > 0 && Math.abs(p.custoPacote - p.custo) > 0.001) ? p.custoPacote : (p.custo || 0);
+    const precoPacote = p.precoPacote > 0 ? p.precoPacote : (p.preco || 0);
+    p.unidadesPacote = un;
+    p.custoPacote = custoPacote;
+    p.custo = custoUnitario(custoPacote, un);
+    p.estoque = (p.estoque || 0) * un;
+    p.precoPacote = precoPacote > 0 ? precoPacote : precoSugerido(custoPacote, p.margemPct != null ? p.margemPct : margemRevenda(u));
+    p.preco = precoPacote > 0 ? Math.round((precoPacote / un) * 100) / 100 : precoSugerido(p.custo, p.margemPct != null ? p.margemPct : margemRevenda(u));
+    p.categoria = detectarCategoria(p.nome);
+    p.pacoteConvertido = true;
+    converteu++;
+  });
+  return converteu;
+}
 function renderizarCatalogo() {
   const u = usuarioAtual(); if (!u) return;
+  // Pacotes antigos (CX.C/12 etc.) convertem sozinhos p/ unidade
+  const converteuPacotes = converterPacotesAutomatico(u);
   // Categoria automática p/ produtos antigos/importados sem categoria
   let preencheu = false;
   u.produtos.forEach(p => { const certa = detectarCategoria(p.nome); if (!p.categoria || (p.tipo !== '3d' && p.categoria === 'Impressão 3D' && certa !== 'Impressão 3D')) { p.categoria = certa; preencheu = true; } });
-  if (preencheu) salvarDB();
+  if (preencheu || converteuPacotes) salvarDB();
   const termo = ($('buscaTexto').value || '').toLowerCase();
   const categorias = [...new Set(u.produtos.map(p => p.categoria).filter(Boolean))].sort();
   const qtd3d = u.produtos.filter(p => p.tipo === '3d').length;
@@ -432,7 +461,7 @@ function salvarProduto() {
     peso: parseFloat($('pPeso').value) || 0, tempo: parseFloat($('pTempo').value) || 0,
     codigo: $('pCodigo').value.trim(), categoria: $('pCategoria').value.trim() || detectarCategoria(nome),
     preco, estoque: parseInt($('pEstoque').value) || 0, unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
-    descricao: $('pDescricao').value.trim(), fotos: [...fotosTemporarias]
+    descricao: $('pDescricao').value.trim(), fotos: [...fotosTemporarias], pacoteManual: true, pacoteConvertido: true
   };
   if (produtoEditandoId) {
     const p = existente;
@@ -784,7 +813,7 @@ function converterPacotesImportados(el) {
     x.estoque = (x.estoque || 0) * un;
     const pct = x.margemPct != null ? x.margemPct : margemRevenda(u);
     x.preco = precoSugerido(x.custo, pct); x.precoPacote = precoSugerido(x.custoPacote, pct);
-    x.categoria = detectarCategoria(x.nome);
+    x.categoria = detectarCategoria(x.nome); x.pacoteConvertido = true;
   });
   salvarDB(); renderizarCatalogo();
   el.innerHTML = `<div class="ok">${alvos.length} produto(s) convertidos: custo, estoque e preço agora por unidade, com preço do pacote ao lado no catálogo.</div>` + botoesNfeHTML(u);
