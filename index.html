@@ -124,6 +124,15 @@
           <div><label for="carrinhoCanal">Canal / Feira</label><input id="carrinhoCanal" placeholder="Ex.: Feira da Lua" list="listaCanais"></div>
           <div><label for="carrinhoDesconto">Desconto (R$, opcional)</label><input id="carrinhoDesconto" type="number" min="0" step="0.01" placeholder="0,00"></div>
         </div>
+        <h2 style="margin-top:14px">Cliente (opcional)</h2>
+        <p class="sub">Nome, CPF e telefone ficam só na sua conta/Drive e aparecem no relatório com CPF mascarado. Deixe em branco para venda sem cliente.</p>
+        <div class="grid2">
+          <div><label for="clienteNome">Nome do cliente</label><input id="clienteNome" placeholder="Ex.: Maria Silva" list="listaClientes" autocomplete="off"></div>
+          <div><label for="clienteCpf">CPF (opcional)</label><input id="clienteCpf" placeholder="000.000.000-00" inputmode="numeric" autocomplete="off"></div>
+        </div>
+        <label for="clienteTelefone">Telefone / WhatsApp (opcional)</label>
+        <input id="clienteTelefone" placeholder="(62) 99999-9999" inputmode="tel" autocomplete="off">
+        <datalist id="listaClientes"></datalist>
         <label for="carrinhoData">Data</label>
         <input id="carrinhoData" type="date">
         <div class="linha" style="margin-top:10px">

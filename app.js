@@ -490,6 +490,7 @@ function renderizarVendas() {
   atualizarBadgeCarrinho();
   atualizarSeletorCarrinho(u);
   const canais = $('listaCanais'); if (canais) canais.innerHTML = u.ajustes.canais.map(c => `<option value="${esc(c)}">`).join('');
+  const lc = $('listaClientes'); if (lc) lc.innerHTML = [...new Set(u.vendas.map(v => v.cliente && v.cliente.nome).filter(Boolean))].map(n => `<option value="${esc(n)}">`).join('');
   if ($('carrinhoData') && !$('carrinhoData').value) $('carrinhoData').value = hojeISO();
   if ($('carrinhoCanal') && !$('carrinhoCanal').value) $('carrinhoCanal').value = u.ajustes.canais[0] || 'Feira da Lua';
   const carrinho = carrinhoDe(u);
@@ -527,6 +528,35 @@ function renderizarVendas() {
     ? `<p>Subtotal (${qtdItens} item(ns)): <strong>${BRL(subtotal)}</strong>${desconto ? ' · Desconto: <strong>− ' + BRL(desconto) + '</strong>' : ''}</p><p style="font-size:20px">Total da venda: <strong>${BRL(subtotal - desconto)}</strong></p>`
     : '';
 }
+function cpfValido(cpf) {
+  const d = String(cpf || '').replace(/\D/g, '');
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  for (const pos of [9, 10]) {
+    let soma = 0;
+    for (let i = 0; i < pos; i++) soma += +d[i] * (pos + 1 - i);
+    if (((soma * 10) % 11) % 10 !== +d[pos]) return false;
+  }
+  return true;
+}
+function mascararCpf(cpf) {
+  const d = String(cpf || '').replace(/\D/g, '');
+  return d.length === 11 ? '***.' + d.slice(3, 6) + '.' + d.slice(6, 9) + '-**' : '';
+}
+function formatarTelefone(tel) {
+  const d = String(tel || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+  if (d.length === 11) return '(' + d.slice(0,2) + ') ' + d.slice(2,7) + '-' + d.slice(7);
+  if (d.length === 10) return '(' + d.slice(0,2) + ') ' + d.slice(2,6) + '-' + d.slice(6);
+  return d;
+}
+function lerClienteVenda() {
+  const nome = (($('clienteNome') || {}).value || '').trim().slice(0, 120);
+  const cpf = (($('clienteCpf') || {}).value || '').replace(/\D/g, '');
+  const telDigitos = (($('clienteTelefone') || {}).value || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+  if (cpf && !cpfValido(cpf)) return { erro: 'CPF inválido: confira os 11 números ou deixe o campo em branco.' };
+  if (telDigitos && ![10, 11].includes(telDigitos.length)) return { erro: 'Telefone inválido: use DDD + número (10 ou 11 dígitos) ou deixe em branco.' };
+  if (!nome && !cpf && !telDigitos) return { cliente: null };
+  return { cliente: { nome, cpf, telefone: formatarTelefone(telDigitos) } };
+}
 function finalizarVendaCarrinho() {
   const u = usuarioAtual(); if (!u) return;
   const carrinho = carrinhoDe(u);
@@ -534,6 +564,8 @@ function finalizarVendaCarrinho() {
   const data = ($('carrinhoData') && $('carrinhoData').value) || hojeISO();
   const erroLimite = erroLimiteVendas(u, data);
   if (erroLimite) return mostrarMsg($('msgFinalizarVenda'), erroLimite, 'erro');
+  const { cliente, erro: erroCliente } = lerClienteVenda();
+  if (erroCliente) return mostrarMsg($('msgFinalizarVenda'), erroCliente, 'erro');
   // valida estoque agregado por produto (unidade + pacote do mesmo produto)
   const porProduto = {};
   for (const item of carrinho) {
@@ -557,11 +589,12 @@ function finalizarVendaCarrinho() {
   itens.forEach(it => { const p = u.produtos.find(x => x.id === it.produtoId); p.estoque -= it.quantidade; });
   const qtdItens = itens.reduce((s, i) => s + i.qtdItens, 0);
   u.vendas.push({ id: uid(), nome: 'Carrinho · ' + qtdItens + ' item(ns)', quantidade: itens.reduce((s, i) => s + i.quantidade, 0),
-    precoUnit: qtdItens ? total / qtdItens : total, subtotal, desconto, total, canal, data, itens });
+    precoUnit: qtdItens ? total / qtdItens : total, subtotal, desconto, total, canal, data, itens, cliente });
   u.carrinho = [];
   if ($('carrinhoDesconto')) $('carrinhoDesconto').value = '';
+  ['clienteNome','clienteCpf','clienteTelefone'].forEach(id => { if ($(id)) $(id).value = ''; });
   salvarDB(); renderizarVendas(); renderizarCatalogo();
-  mostrarMsg($('msgFinalizarVenda'), '✅ Venda finalizada: ' + qtdItens + ' item(ns) — ' + BRL(total) + ' (' + canal + '). Estoque baixado e venda no relatório.', 'ok');
+  mostrarMsg($('msgFinalizarVenda'), '✅ Venda finalizada: ' + qtdItens + ' item(ns) — ' + BRL(total) + ' (' + canal + ')' + (cliente && cliente.nome ? ' para ' + cliente.nome : '') + '. Estoque baixado e venda no relatório.', 'ok');
 }
 function abrirFormProduto(id) {
   const u = usuarioAtual();
@@ -1113,6 +1146,7 @@ function renderizarRelatorio() {
     <div class="produto"><div class="info"><strong>${esc(v.nome)}</strong> × ${v.quantidade}
       ${Array.isArray(v.itens) ? v.itens.map(it => `<div class="meta">• ${esc(it.nome)} × ${it.qtdItens} — ${BRL(it.total)}</div>`).join('') : ''}
       ${v.desconto ? `<div class="meta">Desconto: − ${BRL(v.desconto)}</div>` : ''}
+      ${v.cliente && (v.cliente.nome || v.cliente.cpf || v.cliente.telefone) ? `<div class="meta">Cliente: ${esc(v.cliente.nome || '—')}${v.cliente.cpf ? ' · CPF ' + mascararCpf(v.cliente.cpf) : ''}${v.cliente.telefone ? ' · ' + esc(v.cliente.telefone) : ''}</div>` : ''}
       <div class="meta">${esc(v.canal)} · ${v.data}</div></div>
       <div class="preco">${BRL(v.total)}</div>
       <button class="btn sec peq" data-excluir-venda="${v.id}">Excluir</button></div>`).join('')
