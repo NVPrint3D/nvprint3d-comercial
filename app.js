@@ -50,7 +50,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
   };
 }
 function novoProduto(d) {
-  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 2, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
+  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
 }
 
 /* ---------- autenticação ---------- */
@@ -273,8 +273,12 @@ function excluirSelecionados() {
 function fotoPrincipal(p) { return (p.fotos && p.fotos[0]) || ''; }
 /* Estoque mínimo (padrão dos gerenciadores: Bling/Conta Azul/Kyte avisam
    antes de faltar). Produto antigo sem o campo usa 2 como mínimo. */
-function estoqueMinimoDe(p) { return p.estoqueMinimo != null ? Math.max(0, parseInt(p.estoqueMinimo) || 0) : 2; }
-function precisaRepor(p) { return (p.estoque || 0) <= estoqueMinimoDe(p); }
+function estoqueMinimoDe(p) { return p.estoqueMinimo != null ? Math.max(0, parseInt(p.estoqueMinimo) || 0) : 0; }
+function precisaRepor(p) { const m = estoqueMinimoDe(p); return m > 0 && (p.estoque || 0) <= m; }
+/* valor do estoque sempre por UNIDADE: se preco/custo ainda for do pacote
+   (produto antigo nao convertido), divide pelas unidades do pacote */
+function precoUnitarioEstoque(p) { const up = Math.max(1, parseInt(p.unidadesPacote) || 1); return (up > 1 && p.precoPacote > 0 && Math.abs((p.preco||0) - p.precoPacote) < 0.01) ? p.preco / up : (p.preco || 0); }
+function custoUnitarioEstoque(p) { const up = Math.max(1, parseInt(p.unidadesPacote) || 1); return (up > 1 && p.custoPacote > 0 && Math.abs((p.custo||0) - p.custoPacote) < 0.01) ? p.custo / up : (p.custo || 0); }
 let filtroReporCatalogo = false;
 /* Conversão automática dos pacotes importados ANTES da função existir
    (foto do Marco: caixa c/12 com estoque 1 e preço da caixa R$ 53,87).
@@ -622,7 +626,7 @@ function abrirFormProduto(id) {
   $('pCategoria').value = p ? p.categoria : '';
   $('pPreco').value = p ? p.preco : '';
   $('pEstoque').value = p ? p.estoque : '';
-  if ($('pEstoqueMinimo')) $('pEstoqueMinimo').value = p ? estoqueMinimoDe(p) : 2;
+  if ($('pEstoqueMinimo')) $('pEstoqueMinimo').value = p ? estoqueMinimoDe(p) : 0;
   if ($('pUnidadesPacote')) $('pUnidadesPacote').value = p ? (p.unidadesPacote || 1) : 1;
   if ($('pPrecoPacote')) $('pPrecoPacote').value = p ? (p.precoPacote || '') : '';
   $('pFornecedor').value = p ? p.fornecedor : '';
@@ -1233,8 +1237,8 @@ function resumoPainel(u) {
     hoje: soma(vendasHoje), qtdHoje: vendasHoje.length,
     mes: soma(vendasMes), qtdMes: vendasMes.length,
     fiado: soma(fiadoAberto), qtdFiado: fiadoAberto.length,
-    estoqueCusto: u.produtos.reduce((s, p) => s + (p.custo || 0) * (p.estoque || 0), 0),
-    estoqueVenda: u.produtos.reduce((s, p) => s + (p.preco || 0) * (p.estoque || 0), 0),
+    estoqueCusto: u.produtos.reduce((s, p) => s + custoUnitarioEstoque(p) * (p.estoque || 0), 0),
+    estoqueVenda: u.produtos.reduce((s, p) => s + precoUnitarioEstoque(p) * (p.estoque || 0), 0),
     repor: u.produtos.filter(precisaRepor).length,
     semEstoque: u.produtos.filter(p => (p.estoque || 0) <= 0).length
   };
@@ -1277,7 +1281,7 @@ function renderizarPainel(u) {
       <div class="card"><strong>Fiado em aberto</strong><div class="preco">${BRL(r.fiado)}</div><div class="meta">${r.qtdFiado} venda(s) — marque recebido na lista abaixo</div></div>
       <div class="card"><strong>Valor do estoque</strong><div class="preco">${BRL(r.estoqueVenda)}</div><div class="meta">a preço de venda · ${BRL(r.estoqueCusto)} a custo</div></div>
     </div>
-    <p class="${r.repor ? 'estoque-baixo' : 'sub'}">${r.repor ? '⚠ ' + r.repor + ' produto(s) para repor (' + r.semEstoque + ' sem estoque) — veja o botão ⚠ Repor no catálogo.' : 'Estoque ok: nenhum produto no mínimo.'}</p>
+    <p class="${r.repor ? 'estoque-baixo' : 'sub'}">${r.repor ? '⚠ ' + r.repor + ' produto(s) para repor (' + r.semEstoque + ' sem estoque) — veja o botão ⚠ Repor no catálogo.' : 'Estoque ok: nenhum produto com mínimo definido para repor.'}</p>
     ${clientes.length ? '<h3>Clientes que compraram</h3>' + clientes.slice(0, 10).map(c => `<div class="produto"><div class="info"><strong>${esc(c.nome)}</strong><div class="meta">${c.telefone ? esc(c.telefone) + ' · ' : ''}${c.compras} compra(s) · total ${BRL(c.total)} · última em ${esc(c.ultima)}${c.fiado ? ' · <strong class="estoque-baixo">fiado ' + BRL(c.fiado) + '</strong>' : ''}</div></div>${c.telefone ? `<button class="btn sec peq" data-whats-cliente="${esc(c.telefone.replace(/\D/g, ''))}">WhatsApp</button>` : ''}</div>`).join('') : ''}`;
   el.querySelectorAll('[data-whats-cliente]').forEach(b => b.onclick = () => window.open('https://wa.me/55' + b.dataset.whatsCliente, '_blank'));
 }
