@@ -46,7 +46,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
     ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'gratis', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
     servidor: 'local', drive: { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false },
     ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, margemRevenda: 100, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
-    produtos: [], vendas: [], nfeImportadas: [], ultimaImportacaoNfe: null
+    produtos: [], vendas: [], carrinho: [], nfeImportadas: [], ultimaImportacaoNfe: null
   };
 }
 function novoProduto(d) {
@@ -193,6 +193,8 @@ function mostrarAba(nome) {
   const painel = $('aba-' + nome);
   if (painel) painel.classList.remove('escondido');
   if (nome === 'relatorio') renderizarRelatorio();
+  if (nome === 'vendas') renderizarVendas();
+  if (nome === 'catalogo') atualizarBadgeCarrinho();
   if (nome === 'precificacao' || nome === 'ajustes') carregarAjustesNaTela();
   if (nome === 'planos') renderizarPlanos();
   if (nome === 'clientes') renderizarClientes();
@@ -298,6 +300,7 @@ function converterPacotesAutomatico(u) {
 }
 function renderizarCatalogo() {
   const u = usuarioAtual(); if (!u) return;
+  atualizarBadgeCarrinho();
   // Pacotes antigos (CX.C/12 etc.) convertem sozinhos p/ unidade
   const converteuPacotes = converterPacotesAutomatico(u);
   // Categoria automática p/ produtos antigos/importados sem categoria
@@ -368,7 +371,7 @@ function renderizarCatalogo() {
         <div class="meta">${esc(p.categoria || '')} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${p.estoque <= 2 ? 'estoque-baixo' : ''}">${p.estoque}${(p.unidadesPacote||1)>1?' un. (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
       </div>
       <div class="linha">
-        <button class="btn sec peq" data-vender="${p.id}">Vender</button>
+        <button class="btn peq" data-vender="${p.id}">🛒 Vender</button>
         <button class="btn sec peq" data-editar="${p.id}">Editar</button>
         <button class="btn peq perigo" data-excluir="${p.id}">Excluir</button>
       </div>
@@ -387,26 +390,155 @@ function renderizarCatalogo() {
     salvarDB(); renderizarCatalogo();
   });
 }
+/* ---------- vendas / carrinho ----------
+   No catálogo, "🛒 Vender" vai montando o carrinho (salvo na conta,
+   sincroniza pelo Drive). Na aba Vendas ajusta quantidade, soma tudo
+   e finaliza: uma venda só no relatório, estoque baixa de uma vez. */
+function carrinhoDe(u) { if (!Array.isArray(u.carrinho)) u.carrinho = []; return u.carrinho; }
+function unidadesDoItem(p, item) { return item.tipo === 'pacote' ? item.qtd * (p.unidadesPacote || 1) : item.qtd; }
+function precoDoItem(p, item) { return item.tipo === 'pacote' ? (p.precoPacote || 0) : (p.preco || 0); }
+function totalCarrinho(u) {
+  return carrinhoDe(u).reduce((s, item) => {
+    const p = u.produtos.find(x => x.id === item.produtoId);
+    return p ? s + precoDoItem(p, item) * item.qtd : s;
+  }, 0);
+}
+function atualizarBadgeCarrinho() {
+  const u = usuarioAtual(); const b = $('badgeCarrinho'); if (!b) return;
+  const n = u ? carrinhoDe(u).reduce((s, i) => s + i.qtd, 0) : 0;
+  b.textContent = n ? '(' + n + ' · ' + BRL(totalCarrinho(u)) + ')' : '';
+}
+function adicionarAoCarrinho(id, tipo, qtd) {
+  const u = usuarioAtual(); if (!u) return 'Entre na conta primeiro.';
+  const p = u.produtos.find(x => x.id === id);
+  if (!p) return 'Produto não encontrado.';
+  if (p.estoque <= 0) return 'Produto sem estoque: ' + p.nome;
+  tipo = (tipo === 'pacote' && (p.unidadesPacote || 1) > 1 && p.precoPacote > 0) ? 'pacote' : 'unidade';
+  qtd = Math.max(1, parseInt(qtd) || 1);
+  const carrinho = carrinhoDe(u);
+  const jaNoCarrinho = carrinho.filter(i => i.produtoId === id)
+    .reduce((s, i) => s + unidadesDoItem(p, i), 0);
+  const pedidas = tipo === 'pacote' ? qtd * p.unidadesPacote : qtd;
+  if (jaNoCarrinho + pedidas > p.estoque)
+    return 'Estoque insuficiente de "' + p.nome + '": tem ' + p.estoque + ' un.' + (jaNoCarrinho ? ' e já há ' + jaNoCarrinho + ' un. no carrinho.' : '.');
+  const existente = carrinho.find(i => i.produtoId === id && i.tipo === tipo);
+  if (existente) existente.qtd += qtd; else carrinho.push({ produtoId: id, tipo, qtd });
+  salvarDB(); atualizarBadgeCarrinho();
+  return null;
+}
 function venderRapido(id) {
   const u = usuarioAtual();
   const p = u.produtos.find(x => x.id === id);
   if (!p || p.estoque <= 0) return alert('Produto sem estoque.');
-  const erroLimite = erroLimiteVendas(u, hojeISO());
-  if (erroLimite) return alert(erroLimite);
-  let qtdVenda = 1, precoVenda = p.preco, rotuloVenda = p.nome;
+  let tipo = 'unidade';
   if ((p.unidadesPacote || 1) > 1 && p.precoPacote > 0) {
-    const escolha = prompt('Vender 1 UNIDADE (' + BRL(p.preco) + ') ou 1 PACOTE c/' + p.unidadesPacote + ' (' + BRL(p.precoPacote) + ')?\nDigite: unidade ou pacote', 'unidade');
+    const escolha = prompt('Adicionar ao carrinho: 1 UNIDADE (' + BRL(p.preco) + ') ou 1 PACOTE c/' + p.unidadesPacote + ' (' + BRL(p.precoPacote) + ')?\nDigite: unidade ou pacote', 'unidade');
     if (escolha === null) return;
-    if (/pacote|caixa/i.test(escolha)) {
-      if (p.estoque < p.unidadesPacote) return alert('Estoque menor que um pacote (' + p.estoque + ' un.). Venda por unidade.');
-      qtdVenda = p.unidadesPacote; precoVenda = p.precoPacote; rotuloVenda = p.nome + ' (pacote c/' + p.unidadesPacote + ')';
-    }
+    if (/pacote|caixa/i.test(escolha)) tipo = 'pacote';
   }
-  const canal = prompt('Canal / Feira da venda:', u.ajustes.canais[0] || 'Feira da Lua') || 'Feira da Lua';
-  p.estoque -= qtdVenda;
-  u.vendas.push({ id: uid(), produtoId: p.id, nome: rotuloVenda, quantidade: qtdVenda, precoUnit: precoVenda / qtdVenda, total: precoVenda, canal, data: hojeISO() });
-  salvarDB(); renderizarCatalogo();
-  alert('Venda registrada: ' + rotuloVenda + ' — ' + BRL(precoVenda) + ' (' + canal + ')');
+  const erro = adicionarAoCarrinho(id, tipo, 1);
+  if (erro) return alert(erro);
+  renderizarCatalogo();
+  if (confirm('Adicionado ao carrinho: ' + p.nome + (tipo === 'pacote' ? ' (pacote c/' + p.unidadesPacote + ')' : '') + '\nCarrinho: ' + BRL(totalCarrinho(u)) + '\n\nOK = ir para a aba Vendas finalizar · Cancelar = continuar adicionando no catálogo'))
+    mostrarAba('vendas');
+}
+function alterarQtdCarrinho(indice, delta) {
+  const u = usuarioAtual(); if (!u) return;
+  const item = carrinhoDe(u)[indice]; if (!item) return;
+  const nova = item.qtd + delta;
+  if (nova <= 0) { u.carrinho.splice(indice, 1); }
+  else {
+    const p = u.produtos.find(x => x.id === item.produtoId);
+    if (p && delta > 0) {
+      const outras = u.carrinho.filter((i, ix) => ix !== indice && i.produtoId === item.produtoId)
+        .reduce((s, i) => s + unidadesDoItem(p, i), 0);
+      if (outras + unidadesDoItem(p, { tipo: item.tipo, qtd: nova }) > p.estoque)
+        return mostrarMsg($('msgCarrinho'), 'Estoque insuficiente de "' + p.nome + '" (' + p.estoque + ' un.).', 'erro');
+    }
+    item.qtd = nova;
+  }
+  salvarDB(); renderizarVendas();
+}
+function renderizarVendas() {
+  const u = usuarioAtual(); if (!u) return;
+  atualizarBadgeCarrinho();
+  const sel = $('carrinhoProduto');
+  if (sel) sel.innerHTML = u.produtos.filter(p => p.estoque > 0)
+    .map(p => `<option value="${p.id}">${esc(p.nome)} — ${BRL(p.preco)}${(p.unidadesPacote||1)>1 && p.precoPacote ? ' · pacote c/' + p.unidadesPacote + ' ' + BRL(p.precoPacote) : ''} (estoque ${p.estoque})</option>`).join('')
+    || '<option value="">Nenhum produto com estoque</option>';
+  const canais = $('listaCanais'); if (canais) canais.innerHTML = u.ajustes.canais.map(c => `<option value="${esc(c)}">`).join('');
+  if ($('carrinhoData') && !$('carrinhoData').value) $('carrinhoData').value = hojeISO();
+  if ($('carrinhoCanal') && !$('carrinhoCanal').value) $('carrinhoCanal').value = u.ajustes.canais[0] || 'Feira da Lua';
+  const carrinho = carrinhoDe(u);
+  const el = $('listaCarrinho'); if (!el) return;
+  if (!carrinho.length) {
+    el.innerHTML = '<p class="sub">Carrinho vazio. Adicione produtos aqui em cima ou toque em 🛒 Vender no catálogo.</p>';
+  } else {
+    el.innerHTML = carrinho.map((item, i) => {
+      const p = u.produtos.find(x => x.id === item.produtoId);
+      if (!p) return `<div class="produto"><div class="info"><strong>Produto removido do catálogo</strong></div><button class="btn sec peq" data-carrinho-remover="${i}">Remover</button></div>`;
+      const preco = precoDoItem(p, item);
+      return `<div class="produto">
+        ${fotoPrincipal(p) ? `<img src="${fotoPrincipal(p)}" alt="">` : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>'}
+        <div class="info"><strong>${esc(p.nome)}</strong>${item.tipo === 'pacote' ? ' <span class="meta">(pacote c/' + p.unidadesPacote + ')</span>' : ''}
+          <div class="meta">${BRL(preco)} ${item.tipo === 'pacote' ? '/ pacote' : '/ unidade'} · estoque ${p.estoque} un.</div>
+          <div class="linha" style="gap:6px;align-items:center;margin-top:4px">
+            <button class="btn sec peq" data-carrinho-menos="${i}">−</button>
+            <strong>${item.qtd}</strong>
+            <button class="btn sec peq" data-carrinho-mais="${i}">+</button>
+            <button class="btn sec peq" data-carrinho-remover="${i}">Remover</button>
+          </div>
+        </div>
+        <div class="preco">${BRL(preco * item.qtd)}</div>
+      </div>`;
+    }).join('');
+    el.querySelectorAll('[data-carrinho-mais]').forEach(b => b.onclick = () => alterarQtdCarrinho(+b.dataset.carrinhoMais, 1));
+    el.querySelectorAll('[data-carrinho-menos]').forEach(b => b.onclick = () => alterarQtdCarrinho(+b.dataset.carrinhoMenos, -1));
+    el.querySelectorAll('[data-carrinho-remover]').forEach(b => b.onclick = () => { carrinhoDe(u).splice(+b.dataset.carrinhoRemover, 1); salvarDB(); renderizarVendas(); });
+  }
+  const subtotal = totalCarrinho(u);
+  const desconto = Math.min(subtotal, Math.max(0, parseFloat(String(($('carrinhoDesconto') || {}).value || '').replace(',', '.')) || 0));
+  const qtdItens = carrinho.reduce((s, i) => s + i.qtd, 0);
+  const resumo = $('resumoCarrinho');
+  if (resumo) resumo.innerHTML = carrinho.length
+    ? `<p>Subtotal (${qtdItens} item(ns)): <strong>${BRL(subtotal)}</strong>${desconto ? ' · Desconto: <strong>− ' + BRL(desconto) + '</strong>' : ''}</p><p style="font-size:20px">Total da venda: <strong>${BRL(subtotal - desconto)}</strong></p>`
+    : '';
+}
+function finalizarVendaCarrinho() {
+  const u = usuarioAtual(); if (!u) return;
+  const carrinho = carrinhoDe(u);
+  if (!carrinho.length) return mostrarMsg($('msgFinalizarVenda'), 'Carrinho vazio: adicione produtos antes de finalizar.', 'erro');
+  const data = ($('carrinhoData') && $('carrinhoData').value) || hojeISO();
+  const erroLimite = erroLimiteVendas(u, data);
+  if (erroLimite) return mostrarMsg($('msgFinalizarVenda'), erroLimite, 'erro');
+  // valida estoque agregado por produto (unidade + pacote do mesmo produto)
+  const porProduto = {};
+  for (const item of carrinho) {
+    const p = u.produtos.find(x => x.id === item.produtoId);
+    if (!p) return mostrarMsg($('msgFinalizarVenda'), 'Um produto do carrinho foi removido do catálogo. Remova-o do carrinho e tente de novo.', 'erro');
+    porProduto[p.id] = (porProduto[p.id] || 0) + unidadesDoItem(p, item);
+    if (porProduto[p.id] > p.estoque)
+      return mostrarMsg($('msgFinalizarVenda'), 'Estoque insuficiente de "' + p.nome + '": carrinho pede ' + porProduto[p.id] + ' un., estoque tem ' + p.estoque + '.', 'erro');
+  }
+  const subtotal = totalCarrinho(u);
+  const desconto = Math.min(subtotal, Math.max(0, parseFloat(String(($('carrinhoDesconto') || {}).value || '').replace(',', '.')) || 0));
+  const total = Math.round((subtotal - desconto) * 100) / 100;
+  const canal = (($('carrinhoCanal') || {}).value || '').trim() || 'Feira da Lua';
+  const itens = carrinho.map(item => {
+    const p = u.produtos.find(x => x.id === item.produtoId);
+    const preco = precoDoItem(p, item);
+    return { produtoId: p.id, nome: p.nome + (item.tipo === 'pacote' ? ' (pacote c/' + p.unidadesPacote + ')' : ''),
+      tipo: item.tipo, qtdItens: item.qtd, quantidade: unidadesDoItem(p, item),
+      precoUnit: preco, total: Math.round(preco * item.qtd * 100) / 100 };
+  });
+  itens.forEach(it => { const p = u.produtos.find(x => x.id === it.produtoId); p.estoque -= it.quantidade; });
+  const qtdItens = itens.reduce((s, i) => s + i.qtdItens, 0);
+  u.vendas.push({ id: uid(), nome: 'Carrinho · ' + qtdItens + ' item(ns)', quantidade: itens.reduce((s, i) => s + i.quantidade, 0),
+    precoUnit: qtdItens ? total / qtdItens : total, subtotal, desconto, total, canal, data, itens });
+  u.carrinho = [];
+  if ($('carrinhoDesconto')) $('carrinhoDesconto').value = '';
+  salvarDB(); renderizarVendas(); renderizarCatalogo();
+  mostrarMsg($('msgFinalizarVenda'), '✅ Venda finalizada: ' + qtdItens + ' item(ns) — ' + BRL(total) + ' (' + canal + '). Estoque baixado e venda no relatório.', 'ok');
 }
 function abrirFormProduto(id) {
   const u = usuarioAtual();
@@ -956,13 +1088,19 @@ function renderizarRelatorio() {
   gerarRelatorio();
   $('listaVendas').innerHTML = u.vendas.length ? u.vendas.slice().reverse().map(v => `
     <div class="produto"><div class="info"><strong>${esc(v.nome)}</strong> × ${v.quantidade}
+      ${Array.isArray(v.itens) ? v.itens.map(it => `<div class="meta">• ${esc(it.nome)} × ${it.qtdItens} — ${BRL(it.total)}</div>`).join('') : ''}
+      ${v.desconto ? `<div class="meta">Desconto: − ${BRL(v.desconto)}</div>` : ''}
       <div class="meta">${esc(v.canal)} · ${v.data}</div></div>
       <div class="preco">${BRL(v.total)}</div>
       <button class="btn sec peq" data-excluir-venda="${v.id}">Excluir</button></div>`).join('')
     : '<p class="sub">Nenhuma venda registrada.</p>';
   document.querySelectorAll('[data-excluir-venda]').forEach(b => b.onclick = () => {
     const v = u.vendas.find(x => x.id === b.dataset.excluirVenda);
-    if (v) { const p = u.produtos.find(x => x.id === v.produtoId); if (p) p.estoque += v.quantidade; u.vendas = u.vendas.filter(x => x.id !== v.id); salvarDB(); renderizarRelatorio(); }
+    if (v) {
+      if (Array.isArray(v.itens)) v.itens.forEach(it => { const p = u.produtos.find(x => x.id === it.produtoId); if (p) p.estoque += it.quantidade; });
+      else { const p = u.produtos.find(x => x.id === v.produtoId); if (p) p.estoque += v.quantidade; }
+      u.vendas = u.vendas.filter(x => x.id !== v.id); salvarDB(); renderizarRelatorio();
+    }
   });
 }
 function gerarRelatorio() {
@@ -1369,6 +1507,17 @@ function ligarEventos() {
   $('btnSalvarCalc').onclick = salvarCalculoComoProduto;
   $('btnGerarRelatorio').onclick = gerarRelatorio;
   $('btnRegistrarVenda').onclick = registrarVenda;
+  const bAddCarrinho = $('btnAdicionarCarrinho');
+  if (bAddCarrinho) bAddCarrinho.onclick = () => {
+    const erro = adicionarAoCarrinho($('carrinhoProduto').value, $('carrinhoTipo').value, $('carrinhoQtd').value);
+    if (erro) return mostrarMsg($('msgCarrinho'), erro, 'erro');
+    mostrarMsg($('msgCarrinho'), 'Adicionado ao carrinho.', 'ok'); renderizarVendas();
+  };
+  const bFinalizar = $('btnFinalizarVenda'); if (bFinalizar) bFinalizar.onclick = finalizarVendaCarrinho;
+  const bLimpar = $('btnLimparCarrinho');
+  if (bLimpar) bLimpar.onclick = () => { const u = usuarioAtual(); if (u && carrinhoDe(u).length && confirm('Limpar o carrinho inteiro?')) { u.carrinho = []; salvarDB(); renderizarVendas(); } };
+  const bVoltarCat = $('btnVoltarCatalogoCarrinho'); if (bVoltarCat) bVoltarCat.onclick = () => mostrarAba('catalogo');
+  const inpDesconto = $('carrinhoDesconto'); if (inpDesconto) inpDesconto.addEventListener('input', renderizarVendas);
   $('btnSalvarAjustes').onclick = salvarAjustes; const b3=$('btnSalvarPrecos3d'); if(b3) b3.onclick = salvarAjustes;
   $('btnSalvarPagamento').onclick = () => { db.linkPagamento = $('ajLinkPagamento').value.trim(); salvarDB(); alert('Link de pagamento salvo.'); };
   $('btnExportarBackup').onclick = exportarBackup;

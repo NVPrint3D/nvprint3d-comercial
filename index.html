@@ -74,6 +74,7 @@
   <section id="telaApp" class="escondido">
     <nav class="abas" id="abas">
       <button data-aba="catalogo" class="ativa">Catálogo</button>
+      <button data-aba="vendas">🛒 Vendas <span id="badgeCarrinho"></span></button>
       <button data-aba="precificacao">Cálculos 3D</button>
       <button data-aba="relatorio">Relatório</button>
       <button data-aba="planos">Planos</button>
@@ -96,6 +97,42 @@
       <div id="filtroCatalogo"></div>
       <div id="resultadoFoto"></div>
       <div id="listaProdutos" style="margin-top:14px"></div>
+    </div>
+
+    <!-- VENDAS / CARRINHO -->
+    <div id="aba-vendas" class="painel escondido">
+      <h2>Vendas — carrinho</h2>
+      <p class="sub">No catálogo, toque em <strong>🛒 Vender</strong> para ir montando o carrinho. Aqui você ajusta as quantidades, confere a soma e finaliza: a venda entra no relatório e o estoque baixa de uma vez.</p>
+      <div class="card">
+        <h2>Adicionar produto</h2>
+        <div class="linha" style="flex-wrap:wrap;gap:6px">
+          <select id="carrinhoProduto" style="flex:1;min-width:180px"></select>
+          <select id="carrinhoTipo" style="width:auto">
+            <option value="unidade">Unidade</option>
+            <option value="pacote">Pacote/caixa</option>
+          </select>
+          <input id="carrinhoQtd" type="number" min="1" step="1" value="1" style="width:80px" title="Quantidade">
+          <button class="btn" id="btnAdicionarCarrinho">Adicionar ao carrinho</button>
+        </div>
+        <div id="msgCarrinho"></div>
+      </div>
+      <div class="card">
+        <h2>Carrinho</h2>
+        <div id="listaCarrinho"></div>
+        <div id="resumoCarrinho" style="margin-top:12px"></div>
+        <div class="grid2">
+          <div><label for="carrinhoCanal">Canal / Feira</label><input id="carrinhoCanal" placeholder="Ex.: Feira da Lua" list="listaCanais"></div>
+          <div><label for="carrinhoDesconto">Desconto (R$, opcional)</label><input id="carrinhoDesconto" type="number" min="0" step="0.01" placeholder="0,00"></div>
+        </div>
+        <label for="carrinhoData">Data</label>
+        <input id="carrinhoData" type="date">
+        <div class="linha" style="margin-top:10px">
+          <button class="btn" id="btnFinalizarVenda">✅ Finalizar venda</button>
+          <button class="btn sec" id="btnLimparCarrinho">Limpar carrinho</button>
+          <button class="btn sec" id="btnVoltarCatalogoCarrinho">Continuar no catálogo</button>
+        </div>
+        <div id="msgFinalizarVenda"></div>
+      </div>
     </div>
 
     <!-- FORMULÁRIO DE PRODUTO -->
