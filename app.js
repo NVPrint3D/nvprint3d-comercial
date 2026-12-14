@@ -50,7 +50,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
   };
 }
 function novoProduto(d) {
-  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, estoque: +d.estoque || 0, fornecedor: d.fornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
+  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, fornecedor: d.fornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
 }
 
 /* ---------- autenticação ---------- */
@@ -104,8 +104,24 @@ async function criarContaGratis() {
 async function entrarComGoogle() {
   if (!window.NVDrive || !NVDrive.configurado())
     return mostrarMsg($('msgLogin'), 'Login pelo Google ainda não configurado. Entre com e-mail e senha.', 'erro');
+  // Aceite ANTES de abrir o Google: sem marcar, avisa na tela e destaca a
+  // caixinha (nunca trava em silêncio). Aceite já dado neste aparelho vale.
+  const caixa = $('googleAceite'), rotulo = $('labelGoogleAceite');
+  let aceiteSalvo = false;
+  try { aceiteSalvo = !!localStorage.getItem('nvprint3d_google_aceite'); } catch (e) {}
+  if (caixa && !caixa.checked && !aceiteSalvo) {
+    mostrarMsg($('msgLogin'), 'Falta um passo: marque a caixinha de aceite dos termos logo abaixo do botão e toque em "Entrar pelo Google" de novo.', 'erro');
+    if (rotulo) { rotulo.style.outline = '3px solid #dc2626'; rotulo.style.background = '#fef2f2'; }
+    if (caixa.scrollIntoView) caixa.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (caixa.focus) caixa.focus();
+    return;
+  }
+  if (rotulo) { rotulo.style.outline = ''; rotulo.style.background = ''; }
+  try { localStorage.setItem('nvprint3d_google_aceite', new Date().toISOString()); } catch (e) {}
+  const botao = $('btnGoogle'), textoBotao = botao ? botao.innerHTML : '';
+  if (botao) { botao.disabled = true; botao.textContent = 'Abrindo o Google…'; }
   try {
-    mostrarMsg($('msgLogin'), 'Abrindo o login do Google…', 'aviso');
+    mostrarMsg($('msgLogin'), 'Abrindo o login do Google… escolha sua conta na janela que abrir.', 'aviso');
     const g = await NVDrive.entrarComGoogle();
     let u = db.usuarios.find(x => x.googleSub === g.sub) || db.usuarios.find(x => x.email === g.email);
     if (u && u.googleSub && u.googleSub !== g.sub)
@@ -143,7 +159,11 @@ async function entrarComGoogle() {
     localStorage.setItem(DB_KEY, JSON.stringify(db));
     mostrarMsg($('msgLogin'), '', '');
     mostrarTelaApp(); // sincroniza ao abrir: token do login já vale p/ o Drive
-  } catch (e) { mostrarMsg($('msgLogin'), e.message, 'erro'); }
+  } catch (e) {
+    mostrarMsg($('msgLogin'), 'Não consegui entrar pelo Google: ' + (e && e.message || e) + ' Toque em "Entrar pelo Google" para tentar de novo.', 'erro');
+  } finally {
+    if (botao) { botao.disabled = false; botao.innerHTML = textoBotao; }
+  }
 }
 function sair() {
   sessao = null; localStorage.removeItem(SESSAO_KEY);
@@ -432,30 +452,46 @@ function buscarCodigo(codigo) {
 }
 
 /* ---------- importar NF-e (XML) ---------- */
-function importarNfe(arquivo) {
-  const leitor = new FileReader();
-  leitor.onload = () => {
-    const xml = new DOMParser().parseFromString(leitor.result, 'text/xml');
-    const itens = [...xml.getElementsByTagName('det')].map(det => {
-      const prod = det.getElementsByTagName('prod')[0];
-      const txt = tag => prod.getElementsByTagName(tag)[0]?.textContent || '';
-      return { nome: txt('xProd'), codigo: txt('cEAN') || txt('cBarra') || '', qtd: txt('qCom'), custo: txt('vUnCom'), fornecedor: xml.getElementsByTagName('xNome')[0]?.textContent || '' };
-    });
-    const el = $('resultadoNfe');
-    if (!itens.length) { el.innerHTML = '<div class="erro">Nenhum item encontrado neste XML.</div>'; return; }
-    el.innerHTML = `<div class="ok">${itens.length} item(ns) encontrado(s).</div>
-      <table><tr><th>Produto</th><th>Código</th><th>Qtd</th><th>Custo unit.</th><th></th></tr>
-      ${itens.map((it, i) => `<tr><td>${esc(it.nome)}</td><td>${esc(it.codigo)}</td><td>${esc(it.qtd)}</td><td>${BRL(parseFloat(it.custo) || 0)}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`).join('')}</table>`;
-    el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
-      const it = itens[+b.dataset.nfe];
-      abrirFormProduto(null);
-      $('pNome').value = it.nome; $('pCodigo').value = it.codigo;
-      $('pFornecedor').value = it.fornecedor; $('pTipo').value = 'outro';
-      $('pEstoque').value = Math.round(parseFloat(it.qtd) || 0);
-      alert('Item da nota pré-preenchido. Informe o preço de venda e salve.');
-    });
+function parseNfe(texto) {
+  const xml = new DOMParser().parseFromString(texto, 'text/xml');
+  if (xml.getElementsByTagName('parsererror').length) throw new Error('XML inválido');
+  const tag = (el,t) => el.getElementsByTagName(t)[0]?.textContent?.trim() || '';
+  const fornecedor = tag(xml.getElementsByTagName('emit')[0] || xml, 'xNome');
+  const itens = [...xml.getElementsByTagName('det')].map(det => {
+    const prod = det.getElementsByTagName('prod')[0]; const txt=t=>tag(prod,t);
+    const ean = txt('cEAN'); const codigo = (/^\d{8,14}$/.test(ean) ? ean : txt('cProd'));
+    return { nome: txt('xProd'), codigo, codigoFornecedor: txt('cProd'), qtd: parseFloat(txt('qCom'))||0, custo: parseFloat(txt('vUnCom'))||0, total: parseFloat(txt('vProd'))||0, fornecedor };
+  }).filter(i=>i.nome);
+  return { numero: tag(xml,'nNF'), emissao: tag(xml,'dhEmi'), fornecedor, total: parseFloat(tag(xml,'vNF'))||itens.reduce((a,i)=>a+i.total,0), itens };
+}
+async function importarNfe(arquivos) {
+  const el = $('resultadoNfe'); const notas=[]; const erros=[];
+  for (const arq of [...arquivos]) { try { notas.push({arquivo:arq.name, ...parseNfe(await arq.text())}); } catch(e){ erros.push(arq.name+': '+e.message); } }
+  const itens = notas.flatMap(n=>n.itens);
+  if (!itens.length) { el.innerHTML = '<div class="erro">Nenhum item encontrado. '+esc(erros.join(' '))+'</div>'; return; }
+  el.innerHTML = notas.map(n=>`<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}</div>`).join('') +
+    (erros.length?`<div class="erro">${esc(erros.join('<br>'))}</div>`:'') +
+    `<p><button class="btn" id="btnImportarTodosNfe">Importar todos (${itens.length}) somando estoque dos repetidos</button></p>
+     <table><tr><th>Produto</th><th>Código</th><th>Qtd</th><th>Custo unit.</th><th></th></tr>
+     ${itens.map((it,i)=>`<tr><td>${esc(it.nome)}</td><td>${esc(it.codigo)}</td><td>${it.qtd}</td><td>${BRL(it.custo)}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`).join('')}</table>`;
+  $('btnImportarTodosNfe').onclick = () => {
+    const u = usuarioAtual(); let novos=0, somados=0, barrados=0;
+    for (const it of itens) {
+      const ex = u.produtos.find(x => x.codigo && x.codigo===it.codigo);
+      if (ex) { ex.estoque += Math.round(it.qtd); ex.custo = it.custo; somados++; continue; }
+      if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
+      u.produtos.push(novoProduto({nome:it.nome,codigo:it.codigo,tipo:'outro',estoque:Math.round(it.qtd),custo:it.custo,preco:0,fornecedor:it.fornecedor,descricao:'Importado NF-e · cód. fornecedor '+it.codigoFornecedor+' · custo '+BRL(it.custo)+' · definir preço de venda'})); novos++;
+    }
+    salvarDB(); renderizarCatalogo();
+    el.insertAdjacentHTML('afterbegin', `<div class="${barrados?'aviso':'ok'}">Importação: ${novos} novos · ${somados} estoque somado${barrados?' · '+barrados+' barrados pelo limite do plano Grátis (30 produtos)':''}. Preço de venda ficou 0 — ajuste antes de vender.</div>`);
   };
-  leitor.readAsText(arquivo);
+  el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
+    const it = itens[+b.dataset.nfe]; abrirFormProduto(null);
+    $('pNome').value=it.nome; $('pCodigo').value=it.codigo; $('pFornecedor').value=it.fornecedor;
+    $('pTipo').value='outro'; $('pEstoque').value=Math.round(it.qtd);
+    $('pDescricao').value='Custo NF-e '+BRL(it.custo)+' · cód. fornecedor '+it.codigoFornecedor;
+    alert('Item pré-preenchido. Informe o preço de venda e salve.');
+  });
 }
 
 /* ---------- precificação ---------- */
@@ -889,6 +925,7 @@ async function cadastrarCliente() {
 function ligarEventos() {
   $('btnEntrar').onclick = entrar;
   const bGoogle = $('btnGoogle'); if (bGoogle) bGoogle.onclick = entrarComGoogle;
+  try { if (localStorage.getItem('nvprint3d_google_aceite') && $('googleAceite')) $('googleAceite').checked = true; } catch (e) {}
   $('loginSenha').addEventListener('keydown', e => { if (e.key === 'Enter') entrar(); });
   $('linkCriarDono').onclick = e => { e.preventDefault(); $('cardCriarDono').classList.remove('escondido'); };
   $('btnCriarDono').onclick = criarDono;
@@ -916,7 +953,7 @@ function ligarEventos() {
   $('btnVoltarCodigo').onclick = () => { pararCamera(); mostrarAba('catalogo'); };
   $('btnImportarNfe').onclick = () => mostrarAba('nfe');
   $('btnVoltarNfe').onclick = () => mostrarAba('precificacao');
-  $('inputNfe').onchange = e => { if (e.target.files[0]) importarNfe(e.target.files[0]); };
+  $('inputNfe').onchange = e => { if (e.target.files.length) importarNfe(e.target.files); };
   $('btnCalcular').onclick = mostrarCalculo;
   $('btnSalvarCalc').onclick = salvarCalculoComoProduto;
   $('btnGerarRelatorio').onclick = gerarRelatorio;

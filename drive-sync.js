@@ -11,7 +11,7 @@
   const CHAVE_CLIENT_ID = 'nvprint3d_drive_client_id';
   // Marco: cole aqui o Client ID público (ou no campo em Ajustes > Drive).
   const CLIENT_ID_PADRAO = '82790286133-5rfd1lsf8k5n25sig7djf8hin1mignar.apps.googleusercontent.com';
-  let token = null, tokenExpiraEm = 0, clienteToken = null, escopoClienteToken = '', sincronizando = false, timerAuto = null;
+  let token = null, tokenExpiraEm = 0, clienteToken = null, escopoClienteToken = '', sincronizando = false, timerAuto = null, pendente = null, carregandoGIS = null;
 
   function clientId() {
     try { return (localStorage.getItem(CHAVE_CLIENT_ID) || CLIENT_ID_PADRAO || '').trim(); }
@@ -38,13 +38,19 @@
   }
 
   function carregarGIS() {
-    return new Promise((ok, falha) => {
-      if (global.google && google.accounts && google.accounts.oauth2) return ok();
+    if (global.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+    if (carregandoGIS) return carregandoGIS;
+    carregandoGIS = new Promise((ok, falha) => {
+      const limite = setTimeout(() => { carregandoGIS = null; falha(new Error('O login do Google demorou demais para carregar. Confira a internet e tente de novo.')); }, 12000);
+      const pronto = () => { clearTimeout(limite); (global.google && google.accounts && google.accounts.oauth2) ? ok() : falha(new Error('Login do Google não carregou. Recarregue a página e tente de novo.')); };
+      const existente = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+      if (existente) { existente.addEventListener('load', pronto); existente.addEventListener('error', () => { clearTimeout(limite); carregandoGIS = null; falha(new Error('Não consegui carregar o login do Google. Confira a internet.')); }); return; }
       const s = document.createElement('script');
       s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.defer = true;
-      s.onload = () => ok(); s.onerror = () => falha(new Error('Não consegui carregar o login do Google. Confira a internet.'));
+      s.onload = pronto; s.onerror = () => { clearTimeout(limite); carregandoGIS = null; falha(new Error('Não consegui carregar o login do Google. Confira a internet.')); };
       document.head.appendChild(s);
     });
+    return carregandoGIS;
   }
   async function conectar(interativo, opcoes) {
     opcoes = opcoes || {};
@@ -54,19 +60,30 @@
     if (conectado() && escopo.split(' ').every(e => escopoClienteToken.split(' ').includes(e))) return token;
     await carregarGIS();
     return new Promise((ok, falha) => {
+      // callback do cliente é fixo: quem resolve é sempre o pedido atual
+      pendente = { ok, falha };
       if (!clienteToken || escopoClienteToken !== escopo) {
         escopoClienteToken = escopo;
         clienteToken = google.accounts.oauth2.initTokenClient({
           client_id: clientId(), scope: escopo,
           callback: r => {
-            if (r.error) return falha(new Error('Google recusou a conexão: ' + r.error));
+            const p = pendente; pendente = null; if (!p) return;
+            if (r.error) return p.falha(new Error('Google recusou a conexão: ' + r.error));
             token = r.access_token; tokenExpiraEm = Date.now() + (r.expires_in || 3600) * 1000;
-            ok(token);
+            p.ok(token);
           },
-          error_callback: e => falha(new Error('Conexão com o Google cancelada ou bloqueada (' + (e && e.type || 'erro') + ').'))
+          error_callback: e => {
+            const p = pendente; pendente = null; if (!p) return;
+            const tipo = e && e.type || 'erro';
+            p.falha(new Error(tipo === 'popup_closed' ? 'A janela do Google foi fechada antes de entrar.'
+              : tipo === 'popup_failed_to_open' ? 'O navegador bloqueou a janela do Google. Permita pop-ups para este site e tente de novo.'
+              : 'Conexão com o Google cancelada ou bloqueada (' + tipo + ').'));
+          }
         });
       }
-      clienteToken.requestAccessToken({ prompt: opcoes.prompt !== undefined ? opcoes.prompt : (interativo ? 'consent' : '') });
+      try {
+        clienteToken.requestAccessToken({ prompt: opcoes.prompt !== undefined ? opcoes.prompt : (interativo ? 'consent' : '') });
+      } catch (e) { pendente = null; falha(new Error('Não consegui abrir a janela do Google (' + e.message + ').')); }
     });
   }
   /* Entrar pelo Google: pede identidade + Drive num consentimento só e
