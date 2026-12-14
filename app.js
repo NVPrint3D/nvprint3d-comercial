@@ -25,7 +25,16 @@ function carregarDB() {
   try { return JSON.parse(localStorage.getItem(DB_KEY)) || { usuarios: [], donoId: null, linkPagamento: '' }; }
   catch (e) { return { usuarios: [], donoId: null, linkPagamento: '' }; }
 }
-function salvarDB() { localStorage.setItem(DB_KEY, JSON.stringify(db)); }
+function salvarDB() {
+  localStorage.setItem(DB_KEY, JSON.stringify(db));
+  const u = (typeof usuarioAtual === 'function') ? usuarioAtual() : null;
+  if (u && u.drive && u.drive.auto && !window.__nvAplicandoRemoto) {
+    u.drive.dirty = true; u.drive.localUpdatedAt = new Date().toISOString();
+    localStorage.setItem(DB_KEY, JSON.stringify(db));
+    if (window.NVDrive) NVDrive.agendarAuto();
+    atualizarStatusDrive();
+  }
+}
 let db = carregarDB();
 let sessao = null; // { usuarioId }
 try { sessao = JSON.parse(localStorage.getItem(SESSAO_KEY)); } catch (e) {}
@@ -35,7 +44,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
   return {
     id: uid(), nome, email: email.toLowerCase(), senhaHash, papel: papel || 'cliente',
     ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'gratis', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
-    servidor: 'local',
+    servidor: 'local', drive: { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false },
     ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
     produtos: [], vendas: []
   };
@@ -105,6 +114,7 @@ function mostrarTelaApp() {
   $('cardPagamento').style.display = ehDono() ? '' : 'none';
   carregarAjustesNaTela();
   mostrarAba('catalogo');
+  if (typeof setTimeout === 'function') setTimeout(sincronizarAoAbrir, 500);
   renderizarCatalogo();
 }
 
@@ -577,6 +587,7 @@ function carregarAjustesNaTela() {
   $('ajEmbalagem').value = a.embalagem; $('ajCanais').value = a.canais.join('\n');
   $('selServidor').value = u.servidor || 'local';
   $('ajLinkPagamento').value = db.linkPagamento || '';
+  atualizarStatusDrive();
 }
 function salvarAjustes() {
   const u = usuarioAtual(); const a = u.ajustes;
@@ -592,7 +603,7 @@ function salvarAjustes() {
 /* ---------- servidor e migração de dados ---------- */
 function exportarBackup() {
   const u = usuarioAtual();
-  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas };
+  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas };
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -632,6 +643,128 @@ function migrarDados() {
     const aoImportar = () => { u.servidor = 'local'; salvarDB(); carregarAjustesNaTela(); mostrarMsg($('msgServidor'), 'Migração para a nuvem concluída.', 'ok'); $('inputBackup').removeEventListener('change', aoImportar); };
     $('inputBackup').addEventListener('change', aoImportar);
   }
+}
+
+
+/* ---------- Google Drive (appDataFolder do próprio cliente) ---------- */
+function garantirDrive(u) {
+  if (!u.drive) u.drive = { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false };
+  return u.drive;
+}
+function montarPayloadDrive(revision) {
+  const u = usuarioAtual();
+  return { app: 'NVPrint3d Comercial', versao: 2, exportadoEm: new Date().toISOString(),
+    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas,
+    plano: u.plano, planoAte: u.planoAte,
+    sync: { revision, updatedAt: new Date().toISOString(), deviceId: (localStorage.getItem('nvprint3d_device_id') || (() => { const d = uid(); localStorage.setItem('nvprint3d_device_id', d); return d; })()) } };
+}
+window.NVDriveContexto = function () {
+  const u = usuarioAtual(); if (!u) return null;
+  const d = garantirDrive(u);
+  return {
+    email: u.email, dirty: !!d.dirty, baseRevision: d.baseRevision || 0, localUpdatedAt: d.localUpdatedAt,
+    guardarBackupConflito: function (perdedor, vencedor) {
+      try {
+        const chave = 'nvprint3d_conflito_backup_' + u.email;
+        localStorage.setItem(chave, JSON.stringify({ guardadoEm: new Date().toISOString(), vencedor, dados: perdedor }));
+      } catch (e) {}
+    },
+    montarPayload: montarPayloadDrive,
+    aplicarRemoto: function (remoto, revision, fileId) {
+      if (!remoto || !Array.isArray(remoto.produtos) || !Array.isArray(remoto.vendas)) throw new Error('Arquivo do Drive inválido.');
+      window.__nvAplicandoRemoto = true;
+      try {
+        u.produtos = remoto.produtos; u.vendas = remoto.vendas;
+        if (remoto.ajustes) u.ajustes = remoto.ajustes;
+        d.baseRevision = revision; d.fileId = fileId; d.dirty = false; d.lastSyncAt = new Date().toISOString(); d.conectadoAntes = true;
+        u.servidor = 'drive';
+        localStorage.setItem(DB_KEY, JSON.stringify(db));
+      } finally { window.__nvAplicandoRemoto = false; }
+      carregarAjustesNaTela(); renderizarCatalogo();
+    },
+    marcarSincronizado: function (revision, fileId) {
+      d.baseRevision = revision; if (fileId) d.fileId = fileId;
+      d.dirty = false; d.lastSyncAt = new Date().toISOString(); d.conectadoAntes = true; u.servidor = 'drive';
+      localStorage.setItem(DB_KEY, JSON.stringify(db));
+    }
+  };
+};
+window.NVDriveConflito = function (remoto) {
+  const quando = remoto && remoto.sync && remoto.sync.updatedAt ? new Date(remoto.sync.updatedAt).toLocaleString('pt-BR') : 'data desconhecida';
+  if (confirm('Conflito de sincronização: o Drive tem uma versão mais nova (' + quando + ') e este aparelho também tem alterações não enviadas.\n\nOK = usar a versão do Drive (descarta as alterações deste aparelho)\nCancelar = escolher manter este aparelho')) return 'drive';
+  if (confirm('Manter as alterações DESTE aparelho e sobrescrever o Drive?')) return 'aparelho';
+  return 'cancelar';
+};
+window.NVDriveStatus = function (r) { atualizarStatusDrive(r); };
+function atualizarStatusDrive(r) {
+  const el = $('statusDrive'); if (!el) return;
+  const u = usuarioAtual(); const d = u ? garantirDrive(u) : null;
+  let txt;
+  if (!window.NVDrive || !NVDrive.configurado()) txt = 'Drive ainda não configurado pelo dono (falta o Client ID do Google). Seus dados seguem salvos neste aparelho.';
+  else if (r && r.acao === 'erro') txt = 'Erro no Drive: ' + r.erro;
+  else if (r && r.acao === 'pendente-reconectar') txt = 'Alterações pendentes: toque em Conectar Drive para enviar.';
+  else if (r && r.acao === 'conflito-cancelado') txt = 'Conflito não resolvido: nada foi sobrescrito.';
+  else if (d && d.dirty) txt = 'Alterações neste aparelho aguardando envio ao Drive.';
+  else if (d && d.lastSyncAt) txt = 'Sincronizado com seu Google Drive em ' + new Date(d.lastSyncAt).toLocaleString('pt-BR') + '.';
+  else txt = 'Conecte seu Google Drive para guardar os dados fora do aparelho.';
+  el.textContent = txt;
+  const inp = $('driveClientId'); if (inp && document.activeElement !== inp) inp.value = window.NVDrive ? NVDrive.clientId() : '';
+  const chk = $('driveAuto'); if (chk && d) chk.checked = !!d.auto;
+}
+
+window.NVDriveAvisoConflito = function (vencedor) {
+  alert('Conflito entre aparelhos resolvido pela última alteração: valeu a versão ' +
+    (vencedor === 'drive' ? 'do Drive (outro aparelho)' : 'deste aparelho') +
+    '. A outra versão ficou guardada como backup de conflito neste aparelho.');
+};
+async function recuperarContaDrive() {
+  const email = ($('loginEmail').value || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+    return mostrarMsg($('msgLogin'), 'Digite seu e-mail acima e toque em "Já tenho conta no Drive" para baixar sua conta neste aparelho.', 'aviso');
+  try {
+    mostrarMsg($('msgLogin'), 'Conectando ao seu Google Drive…', 'aviso');
+    const r = await NVDrive.baixarPorEmail(email);
+    if (!r) return mostrarMsg($('msgLogin'), 'Não achei dados deste e-mail no seu Drive. Confira se conectou a mesma conta Google do outro aparelho.', 'erro');
+    const dados = r.dados;
+    let u = db.usuarios.find(x => x.email === email);
+    if (!u) {
+      u = novoUsuario((dados.usuario && dados.usuario.nome) || email, email,
+        (dados.usuario && dados.usuario.senhaHash) || '', (dados.usuario && dados.usuario.papel) || 'cliente');
+      u.termosAceitosEm = (dados.usuario && dados.usuario.termosAceitosEm) || null;
+      db.usuarios.push(u);
+    }
+    u.produtos = dados.produtos || []; u.vendas = dados.vendas || [];
+    if (dados.ajustes) u.ajustes = dados.ajustes;
+    if (dados.plano) { u.plano = dados.plano; u.planoAte = dados.planoAte || null; }
+    const d = garantirDrive(u);
+    d.baseRevision = r.revision; d.fileId = r.fileId; d.dirty = false;
+    d.lastSyncAt = new Date().toISOString(); d.conectadoAntes = true; u.servidor = 'drive';
+    localStorage.setItem(DB_KEY, JSON.stringify(db));
+    mostrarMsg($('msgLogin'), 'Conta baixada do Drive: ' + u.produtos.length + ' produto(s). Agora entre com sua senha.', 'ok');
+  } catch (e) { mostrarMsg($('msgLogin'), e.message, 'erro'); }
+}
+let sincronizandoAuto = false;
+async function sincronizarAoAbrir() {
+  const u = usuarioAtual(); if (!u || sincronizandoAuto) return;
+  const d = garantirDrive(u);
+  if (!d.auto || !d.conectadoAntes || !window.NVDrive || !NVDrive.configurado()) return;
+  sincronizandoAuto = true;
+  try { const r = await NVDrive.sincronizar({ interativo: false }); atualizarStatusDrive(r); }
+  catch (e) { atualizarStatusDrive({ acao: 'pendente-reconectar' }); }
+  finally { sincronizandoAuto = false; }
+}
+if (document.addEventListener) document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizarAoAbrir(); });
+if (window.addEventListener) window.addEventListener('focus', sincronizarAoAbrir);
+
+async function acaoDrive(opcoes, msgOk) {
+  try {
+    mostrarMsg($('msgServidor'), 'Sincronizando com o Google Drive…', 'aviso');
+    const r = await NVDrive.sincronizar(opcoes);
+    atualizarStatusDrive(r);
+    mostrarMsg($('msgServidor'), r.acao === 'baixou' ? 'Dados baixados do seu Google Drive.' :
+      r.acao === 'enviou' ? 'Dados enviados ao seu Google Drive.' :
+      r.acao === 'conflito-cancelado' ? 'Conflito: nada foi sobrescrito.' : (msgOk || 'Drive já estava atualizado.'), 'ok');
+  } catch (e) { atualizarStatusDrive({ acao: 'erro', erro: e.message }); mostrarMsg($('msgServidor'), e.message, 'erro'); }
 }
 
 /* ---------- painel do dono: clientes ---------- */
@@ -698,6 +831,7 @@ function ligarEventos() {
   $('btnCriarDono').onclick = criarDono;
   $('btnCriarGratis').onclick = criarContaGratis;
   $('btnSair').onclick = sair;
+  const bRec = $('btnRecuperarDrive'); if (bRec) bRec.onclick = recuperarContaDrive;
   document.querySelectorAll('#abas button').forEach(b => b.onclick = () => mostrarAba(b.dataset.aba));
   $('buscaTexto').addEventListener('input', renderizarCatalogo);
   $('btnNovoProduto').onclick = () => abrirFormProduto(null);
@@ -730,6 +864,15 @@ function ligarEventos() {
   $('btnImportarBackup').onclick = () => $('inputBackup').click();
   $('inputBackup').onchange = e => { if (e.target.files[0]) importarBackup(e.target.files[0]); };
   $('btnMigrarDados').onclick = migrarDados;
+  $('btnDriveConectar').onclick = () => acaoDrive({ interativo: true });
+  $('btnDriveEnviar').onclick = () => acaoDrive({ interativo: true });
+  $('btnDriveBaixar').onclick = () => { if (confirm('Baixar do Drive e substituir os dados deste aparelho?')) acaoDrive({ interativo: true, forcarBaixar: true }); };
+  $('btnDriveDesconectar').onclick = () => { NVDrive.desconectar(); atualizarStatusDrive(); mostrarMsg($('msgServidor'), 'Desconectado do Google Drive neste aparelho. Os dados continuam no seu Drive.', 'ok'); };
+  $('btnDriveClientId').onclick = () => {
+    try { NVDrive.definirClientId($('driveClientId').value); atualizarStatusDrive(); mostrarMsg($('msgServidor'), NVDrive.configurado() ? 'Client ID salvo. Agora toque em Conectar Drive.' : 'Client ID removido.', 'ok'); }
+    catch (e) { mostrarMsg($('msgServidor'), e.message, 'erro'); }
+  };
+  $('driveAuto').onchange = () => { const u = usuarioAtual(); garantirDrive(u).auto = $('driveAuto').checked; salvarDB(); atualizarStatusDrive(); };
   $('btnCadastrarCliente').onclick = cadastrarCliente;
 }
 document.addEventListener('DOMContentLoaded', () => {

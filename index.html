@@ -28,6 +28,8 @@
       <label for="loginSenha">Senha</label>
       <input id="loginSenha" type="password" placeholder="Sua senha" autocomplete="current-password">
       <button class="btn" id="btnEntrar" style="width:100%">Entrar</button>
+        <button class="btn sec" id="btnRecuperarDrive" style="width:100%;margin-top:8px">Já tenho conta no Drive (outro aparelho)</button>
+        <p class="sub">Mesma conta no celular e no PC: baixe do seu Google Drive neste aparelho e entre com a mesma senha. Depois, alterações sincronizam sozinhas.</p>
       <p class="sub" style="margin-top:12px">Primeira vez aqui? Crie sua conta grátis no card abaixo e comece a usar. Os planos pagos são liberados pelo dono do app. Se você é o dono e ainda não tem conta, <a href="#" id="linkCriarDono">crie a conta do dono</a>.</p>
     </div>
     <div class="card" id="cardCriarGratis">
@@ -42,7 +44,7 @@
       <input id="gratisSenha" type="password" placeholder="Crie uma senha (mín. 4 caracteres)" autocomplete="new-password">
       <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;margin-top:12px">
         <input id="gratisAceite" type="checkbox" style="width:auto;margin-top:3px">
-        <span>Li e aceito os termos de uso e a privacidade: uso o app por minha conta; meus dados (produtos, vendas e fotos) ficam salvos neste aparelho/navegador e sou responsável por fazer backup; o plano Grátis tem os limites acima e planos pagos só são ativados pelo dono após o pagamento.</span>
+        <span>Li e aceito os termos de uso e a privacidade: uso o app por minha conta; meus dados (produtos, vendas e fotos) ficam neste aparelho e, se eu conectar, sincronizados na pasta oculta do app no meu Google Drive; o plano Grátis tem os limites acima e planos pagos só são ativados pelo dono após o pagamento.</span>
       </label>
       <button class="btn" id="btnCriarGratis" style="width:100%">Criar conta grátis e entrar</button>
     </div>
@@ -251,7 +253,7 @@
         <label for="selServidor">Servidor atual</label>
         <select id="selServidor">
           <option value="local">Nuvem do app (navegador / local)</option>
-          <option value="drive">Google Drive (arquivo de backup JSON)</option>
+          <option value="drive">Google Drive (sincronização automática)</option>
         </select>
         <div class="linha">
           <button class="btn teal" id="btnMigrarDados">Migrar dados para outro servidor</button>
@@ -260,7 +262,24 @@
           <input type="file" id="inputBackup" accept=".json,application/json" class="escondido">
         </div>
         <div id="msgServidor"></div>
-        <p class="sub" style="margin-top:10px">No Google Drive: baixe o backup, guarde o arquivo na sua conta do Google Drive e restaure quando quiser — inclusive em outro aparelho.</p>
+        <p class="sub" style="margin-top:10px">No Google Drive: conecte sua conta Google e os dados são guardados na pasta oculta deste app no <strong>seu</strong> Drive — o app não acessa o resto do seu Drive. Funciona em outro aparelho entrando com a mesma conta Google.</p>
+        <div class="card" style="margin-top:12px">
+          <h3>Google Drive</h3>
+          <p class="sub" id="statusDrive">Drive ainda não configurado pelo dono.</p>
+          <div class="linha">
+            <button class="btn teal" id="btnDriveConectar">Conectar Drive</button>
+            <button class="btn sec" id="btnDriveEnviar">Enviar agora</button>
+            <button class="btn sec" id="btnDriveBaixar">Baixar do Drive</button>
+            <button class="btn sec" id="btnDriveDesconectar">Desconectar</button>
+          </div>
+          <label><input type="checkbox" id="driveAuto" checked> Sincronizar automaticamente ao alterar</label>
+          <details style="margin-top:10px"><summary>Configuração do dono (Client ID do Google)</summary>
+            <label for="driveClientId">Client ID público (termina com .apps.googleusercontent.com)</label>
+            <input id="driveClientId" placeholder="123456789-abc.apps.googleusercontent.com" autocomplete="off">
+            <button class="btn sec" id="btnDriveClientId">Salvar Client ID</button>
+            <p class="sub">Não é senha: é o identificador público do app. Nunca cole aqui uma chave secreta.</p>
+          </details>
+        </div>
       </div>
 
       <div class="card" id="cardPagamento">
@@ -295,7 +314,8 @@
     </div>
   </section>
 </main>
-<footer>NVPrint3d Comercial — versão independente (PWA). Seus dados ficam no seu aparelho, salvo o backup que você exportar.</footer>
+<footer>NVPrint3d Comercial — versão independente (PWA). Seus dados ficam no seu aparelho e, se conectar, no seu Google Drive. <a href="sobre.html">Sobre</a> · <a href="privacidade.html">Privacidade</a> · <a href="termos.html">Termos de uso</a></footer>
+<script src="drive-sync.js"></script>
 <script src="app.js"></script>
 <script>
   if ('serviceWorker' in navigator) {
