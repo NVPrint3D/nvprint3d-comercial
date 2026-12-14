@@ -488,11 +488,19 @@ function aplicarMargemImportados(el) {
   salvarDB(); renderizarCatalogo();
   if (el) { el.innerHTML = `<div class="ok">Preço de venda recalculado em ${importados.length} produto(s) importados: custo + ${pct}% (arredondado p/ ,90). Para um valor diferente num produto, ajuste manual na lista abaixo ou no cadastro dele.</div>` + botoesNfeHTML(u); ligarBotoesNfe(el); }
 }
+function aplicarPctProdutoNfe(id, pctValor, el) {
+  const u = garantirNfe(usuarioAtual()); const prod = u.produtos.find(x => x.id === id); if (!prod) return;
+  const pct = parseFloat(String(pctValor).replace(',', '.'));
+  if (!isFinite(pct) || pct < 0) { alert('Informe uma porcentagem válida (ex.: 50 ou 30).'); return; }
+  prod.preco = precoSugerido(prod.custo, pct); prod.margemPct = pct;
+  salvarDB(); renderizarCatalogo();
+  if (el) { el.innerHTML = `<div class="ok">Preço de "${esc(prod.nome)}": custo ${BRL(prod.custo)} + ${pct}% = ${BRL(prod.preco)}. Só este produto mudou; o resto ficou como estava.</div>` + botoesNfeHTML(u); ligarBotoesNfe(el); }
+}
 function salvarPrecoManualNfe(id, valor, el) {
   const u = garantirNfe(usuarioAtual()); const prod = u.produtos.find(x => x.id === id); if (!prod) return;
   const v = parseFloat(String(valor).replace(',', '.'));
   if (!isFinite(v) || v < 0) { alert('Informe um preço válido.'); return; }
-  prod.preco = v; salvarDB(); renderizarCatalogo();
+  prod.preco = v; prod.margemPct = null; salvarDB(); renderizarCatalogo();
   if (el) { el.innerHTML = `<div class="ok">Preço de "${esc(prod.nome)}" salvo manualmente: ${BRL(v)}.</div>` + botoesNfeHTML(u); ligarBotoesNfe(el); }
 }
 /* Imagens automáticas (fontes livres, sem chave): 1) código de barras nas
@@ -562,8 +570,8 @@ function botoesNfeHTML(u) {
         ${semFoto ? `<button class="btn sec" id="btnImagensNfe">Buscar imagens na internet (${semFoto} sem foto)</button>` : ''}
       </p>
       <details><summary>Ajustar preço manual por produto</summary>
-      <table><tr><th>Produto</th><th>Custo</th><th>Preço venda (R$)</th><th></th></tr>
-      ${importados.map(x=>`<tr><td>${esc(x.nome)}${x.fotoFonte?`<div class="meta">Foto: ${esc(x.fotoFonte)}</div>`:''}</td><td>${BRL(x.custo)}</td><td><input type="number" min="0" step="0.01" value="${(+x.preco||0).toFixed(2)}" id="precoManual-${x.id}" style="width:110px"></td><td><button class="btn sec peq" data-preco-manual="${x.id}">Salvar</button></td></tr>`).join('')}
+      <table><tr><th>Produto</th><th>Custo</th><th>% só neste</th><th></th><th>Preço venda manual (R$)</th><th></th></tr>
+      ${importados.map(x=>`<tr><td>${esc(x.nome)}${x.fotoFonte?`<div class="meta">Foto: ${esc(x.fotoFonte)}</div>`:''}</td><td>${BRL(x.custo)}</td><td><input type="number" min="0" step="1" value="${x.margemPct != null ? x.margemPct : margemRevenda(u)}" id="pctProduto-${x.id}" style="width:70px"> %</td><td><button class="btn sec peq" data-pct-produto="${x.id}">Aplicar %</button></td><td><input type="number" min="0" step="0.01" value="${(+x.preco||0).toFixed(2)}" id="precoManual-${x.id}" style="width:110px"></td><td><button class="btn sec peq" data-preco-manual="${x.id}">Salvar</button></td></tr>`).join('')}
       </table></details>
     </div>` : ''}
   <p style="display:flex;gap:8px;flex-wrap:wrap">
@@ -577,6 +585,7 @@ function ligarBotoesNfe(el) {
   const bm = $('btnAplicarMargemNfe'); if (bm) bm.onclick = () => aplicarMargemImportados(el);
   const bi = $('btnImagensNfe'); if (bi) bi.onclick = () => buscarImagensImportados(el);
   el.querySelectorAll('[data-preco-manual]').forEach(b => b.onclick = () => salvarPrecoManualNfe(b.dataset.precoManual, ($('precoManual-' + b.dataset.precoManual) || {}).value, el));
+  el.querySelectorAll('[data-pct-produto]').forEach(b => b.onclick = () => aplicarPctProdutoNfe(b.dataset.pctProduto, ($('pctProduto-' + b.dataset.pctProduto) || {}).value, el));
 }
 function desfazerUltimaImportacaoNfe(el) {
   const u = garantirNfe(usuarioAtual()); const ult = u.ultimaImportacaoNfe;
