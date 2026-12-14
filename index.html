@@ -21,19 +21,28 @@
   <section id="telaLogin">
     <div class="card">
       <h1>Entrar no app</h1>
-      <p class="sub">Cada vendedor entra com o próprio e-mail e senha. Seus dados ficam separados dos outros clientes.</p>
+      <p class="sub">Entre com sua conta Google — sem criar senha — e seus dados já sincronizam entre celular e PC pelo seu Google Drive. Plano Grátis: até 30 produtos, 100 vendas por mês e 3 fotos por produto, sem cartão.</p>
       <div id="msgLogin"></div>
+      <button class="btn sec" id="btnGoogle" style="width:100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:13px 18px">
+        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
+        Entrar pelo Google
+      </button>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;margin-top:10px">
+        <input id="googleAceite" type="checkbox" style="width:auto;margin-top:3px">
+        <span>Primeiro acesso: li e aceito os <a href="termos.html" target="_blank" rel="noopener">termos de uso</a> e a <a href="privacidade.html" target="_blank" rel="noopener">privacidade</a>. Meus dados ficam na pasta oculta do app no meu Google Drive e o plano Grátis tem os limites acima.</span>
+      </label>
+      <p class="sub" style="text-align:center;margin:16px 0 4px">— ou com e-mail e senha —</p>
       <label for="loginEmail">E-mail</label>
       <input id="loginEmail" type="email" placeholder="voce@email.com" autocomplete="username">
       <label for="loginSenha">Senha</label>
       <input id="loginSenha" type="password" placeholder="Sua senha" autocomplete="current-password">
       <button class="btn" id="btnEntrar" style="width:100%">Entrar</button>
         <button class="btn sec" id="btnRecuperarDrive" style="width:100%;margin-top:8px">Já tenho conta no Drive (outro aparelho)</button>
-        <p class="sub">Mesma conta no celular e no PC: baixe do seu Google Drive neste aparelho e entre com a mesma senha. Depois, alterações sincronizam sozinhas.</p>
-      <p class="sub" style="margin-top:12px">Primeira vez aqui? Crie sua conta grátis no card abaixo e comece a usar. Os planos pagos são liberados pelo dono do app. Se você é o dono e ainda não tem conta, <a href="#" id="linkCriarDono">crie a conta do dono</a>.</p>
+        <p class="sub">Quem entrou pelo Google não precisa disto: é só tocar em "Entrar pelo Google" no outro aparelho, com a mesma conta. Este botão é para contas com e-mail e senha.</p>
+      <p class="sub" style="margin-top:12px">Primeira vez aqui? Entre pelo Google acima ou crie sua conta grátis com e-mail e senha no card abaixo. Os planos pagos são liberados pelo dono do app. Se você é o dono e ainda não tem conta, <a href="#" id="linkCriarDono">crie a conta do dono</a>.</p>
     </div>
     <div class="card" id="cardCriarGratis">
-      <h2>Criar conta grátis</h2>
+      <h2>Criar conta grátis com e-mail e senha</h2>
       <p class="sub">Plano <strong>Grátis — R$ 0, sem vencimento</strong>: até 30 produtos, 100 vendas por mês e 3 fotos por produto. Sem cartão. Para limites maiores, fale com o dono sobre os planos pagos.</p>
       <div id="msgGratis"></div>
       <label for="gratisNome">Nome</label>

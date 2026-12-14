@@ -5,10 +5,13 @@
 'use strict';
 (function (global) {
   const ESCOPO = 'https://www.googleapis.com/auth/drive.appdata';
+  /* Login Google: mesmo consentimento pede identidade + Drive, então a
+     pessoa entra sem criar senha e já sai com a sincronização conectada. */
+  const ESCOPO_LOGIN = 'openid email profile ' + ESCOPO;
   const CHAVE_CLIENT_ID = 'nvprint3d_drive_client_id';
   // Marco: cole aqui o Client ID público (ou no campo em Ajustes > Drive).
   const CLIENT_ID_PADRAO = '82790286133-5rfd1lsf8k5n25sig7djf8hin1mignar.apps.googleusercontent.com';
-  let token = null, tokenExpiraEm = 0, clienteToken = null, sincronizando = false, timerAuto = null;
+  let token = null, tokenExpiraEm = 0, clienteToken = null, escopoClienteToken = '', sincronizando = false, timerAuto = null;
 
   function clientId() {
     try { return (localStorage.getItem(CHAVE_CLIENT_ID) || CLIENT_ID_PADRAO || '').trim(); }
@@ -19,7 +22,7 @@
     if (v && !/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/i.test(v))
       throw new Error('Client ID inválido. Ele termina com .apps.googleusercontent.com');
     try { v ? localStorage.setItem(CHAVE_CLIENT_ID, v) : localStorage.removeItem(CHAVE_CLIENT_ID); } catch (e) {}
-    clienteToken = null; token = null;
+    clienteToken = null; escopoClienteToken = ''; token = null;
     return v;
   }
   function configurado() { return !!clientId(); }
@@ -43,22 +46,41 @@
       document.head.appendChild(s);
     });
   }
-  async function conectar(interativo) {
+  async function conectar(interativo, opcoes) {
+    opcoes = opcoes || {};
+    const escopo = opcoes.escopo || ESCOPO;
     if (!configurado()) throw new Error('Drive ainda não configurado pelo dono (falta o Client ID do Google).');
-    if (conectado()) return token;
+    // token do login já inclui o Drive: reaproveita sem novo popup
+    if (conectado() && escopo.split(' ').every(e => escopoClienteToken.split(' ').includes(e))) return token;
     await carregarGIS();
     return new Promise((ok, falha) => {
-      if (!clienteToken) clienteToken = google.accounts.oauth2.initTokenClient({
-        client_id: clientId(), scope: ESCOPO,
-        callback: r => {
-          if (r.error) return falha(new Error('Google recusou a conexão: ' + r.error));
-          token = r.access_token; tokenExpiraEm = Date.now() + (r.expires_in || 3600) * 1000;
-          ok(token);
-        },
-        error_callback: e => falha(new Error('Conexão com o Google cancelada ou bloqueada (' + (e && e.type || 'erro') + ').'))
-      });
-      clienteToken.requestAccessToken({ prompt: interativo ? 'consent' : '' });
+      if (!clienteToken || escopoClienteToken !== escopo) {
+        escopoClienteToken = escopo;
+        clienteToken = google.accounts.oauth2.initTokenClient({
+          client_id: clientId(), scope: escopo,
+          callback: r => {
+            if (r.error) return falha(new Error('Google recusou a conexão: ' + r.error));
+            token = r.access_token; tokenExpiraEm = Date.now() + (r.expires_in || 3600) * 1000;
+            ok(token);
+          },
+          error_callback: e => falha(new Error('Conexão com o Google cancelada ou bloqueada (' + (e && e.type || 'erro') + ').'))
+        });
+      }
+      clienteToken.requestAccessToken({ prompt: opcoes.prompt !== undefined ? opcoes.prompt : (interativo ? 'consent' : '') });
     });
+  }
+  /* Entrar pelo Google: pede identidade + Drive num consentimento só e
+     devolve quem é a pessoa. O token fica valendo p/ sincronizar em seguida,
+     sem segundo popup. */
+  async function entrarComGoogle() {
+    await conectar(true, { escopo: ESCOPO_LOGIN, prompt: 'select_account' });
+    const r = await fetch('https://openidconnect.googleapis.com/v1/userinfo',
+      { headers: { Authorization: 'Bearer ' + token } });
+    if (!r.ok) throw new Error('Google não confirmou sua identidade (' + r.status + '). Tente de novo.');
+    const p = await r.json();
+    if (!p.sub || !p.email || p.email_verified === false)
+      throw new Error('Sua conta Google não tem e-mail verificado. Use outra conta ou entre com e-mail e senha.');
+    return { sub: p.sub, email: String(p.email).toLowerCase(), nome: p.name || p.given_name || p.email, foto: p.picture || '' };
   }
   function desconectar() {
     if (token && global.google && google.accounts) google.accounts.oauth2.revoke(token, () => {});
@@ -162,7 +184,7 @@
     }, 8000);
   }
 
-  const apiPublica = { ESCOPO, clientId, definirClientId, configurado, conectado, conectar, desconectar, sincronizar, agendarAuto, decidir, nomeArquivo, baixarPorEmail };
+  const apiPublica = { ESCOPO, ESCOPO_LOGIN, clientId, definirClientId, configurado, conectado, conectar, entrarComGoogle, desconectar, sincronizar, agendarAuto, decidir, nomeArquivo, baixarPorEmail };
   global.NVDrive = apiPublica;
   if (typeof module !== 'undefined' && module.exports) module.exports = apiPublica;
 })(typeof window !== 'undefined' ? window : globalThis);

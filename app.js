@@ -42,7 +42,7 @@ function usuarioAtual() { return sessao ? db.usuarios.find(u => u.id === sessao.
 function ehDono() { return usuarioAtual() && db.donoId === usuarioAtual().id; }
 function novoUsuario(nome, email, senhaHash, papel) {
   return {
-    id: uid(), nome, email: email.toLowerCase(), senhaHash, papel: papel || 'cliente',
+    id: uid(), nome, email: email.toLowerCase(), senhaHash, papel: papel || 'cliente', googleSub: null, provedor: senhaHash ? 'email' : 'google',
     ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'gratis', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
     servidor: 'local', drive: { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false },
     ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
@@ -60,6 +60,7 @@ async function entrar() {
   const u = db.usuarios.find(x => x.email === email);
   if (!u) return mostrarMsg($('msgLogin'), 'E-mail não encontrado neste aparelho. Crie sua conta grátis abaixo ou, se já tem plano pago, fale com o dono do app.', 'erro');
   if (!u.ativo) return mostrarMsg($('msgLogin'), 'Sua conta está bloqueada. Fale com o administrador.', 'erro');
+  if (!u.senhaHash) return mostrarMsg($('msgLogin'), 'Esta conta entra pelo Google. Toque em "Entrar pelo Google" acima.', 'erro');
   if (u.senhaHash !== await sha256(senha)) return mostrarMsg($('msgLogin'), 'Senha incorreta.', 'erro');
   aplicarVencimento(u);
   u.ultimoAcesso = new Date().toISOString();
@@ -96,6 +97,53 @@ async function criarContaGratis() {
   localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
   salvarDB();
   mostrarTelaApp();
+}
+/* Entrar pelo Google: sem criar senha. Conta nova nasce no Grátis com o
+   aceite registrado; conta que já existe (neste aparelho ou no Drive dela)
+   é reconhecida pelo e-mail verificado e entra direto, já sincronizando. */
+async function entrarComGoogle() {
+  if (!window.NVDrive || !NVDrive.configurado())
+    return mostrarMsg($('msgLogin'), 'Login pelo Google ainda não configurado. Entre com e-mail e senha.', 'erro');
+  try {
+    mostrarMsg($('msgLogin'), 'Abrindo o login do Google…', 'aviso');
+    const g = await NVDrive.entrarComGoogle();
+    let u = db.usuarios.find(x => x.googleSub === g.sub) || db.usuarios.find(x => x.email === g.email);
+    if (u && u.googleSub && u.googleSub !== g.sub)
+      return mostrarMsg($('msgLogin'), 'Este e-mail já está ligado a outra conta Google neste aparelho.', 'erro');
+    if (u && !u.ativo)
+      return mostrarMsg($('msgLogin'), 'Sua conta está bloqueada. Fale com o administrador.', 'erro');
+    if (!u) {
+      // outro aparelho? baixa a conta do Drive dela antes de criar uma vazia
+      const r = await NVDrive.baixarPorEmail(g.email);
+      if (!r && !$('googleAceite').checked)
+        return mostrarMsg($('msgLogin'), 'Primeiro acesso: marque o aceite dos termos abaixo do botão do Google e toque em "Entrar pelo Google" de novo.', 'aviso');
+      const dados = r && r.dados;
+      u = novoUsuario((dados && dados.usuario && dados.usuario.nome) || g.nome, g.email,
+        (dados && dados.usuario && dados.usuario.senhaHash) || '', (dados && dados.usuario && dados.usuario.papel) || 'cliente');
+      u.plano = (dados && dados.plano) || 'gratis'; u.planoAte = (dados && dados.planoAte) || null;
+      u.termosAceitosEm = (dados && dados.usuario && dados.usuario.termosAceitosEm) || new Date().toISOString();
+      if (dados) {
+        u.produtos = dados.produtos || []; u.vendas = dados.vendas || [];
+        if (dados.ajustes) u.ajustes = dados.ajustes;
+        const d = garantirDrive(u);
+        d.baseRevision = r.revision; d.fileId = r.fileId; d.dirty = false; d.lastSyncAt = new Date().toISOString();
+      }
+      db.usuarios.push(u);
+    }
+    u.googleSub = g.sub;
+    if (!u.senhaHash) u.provedor = 'google';
+    if (EMAILS_INTEGRAIS.includes(g.email)) { u.plano = 'integral'; u.planoAte = null; u.planoSolicitado = null; }
+    if (!u.termosAceitosEm) u.termosAceitosEm = new Date().toISOString();
+    aplicarVencimento(u);
+    u.ultimoAcesso = new Date().toISOString();
+    u.servidor = 'drive';
+    const d = garantirDrive(u); d.auto = true; d.conectadoAntes = true;
+    sessao = { usuarioId: u.id };
+    localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
+    localStorage.setItem(DB_KEY, JSON.stringify(db));
+    mostrarMsg($('msgLogin'), '', '');
+    mostrarTelaApp(); // sincroniza ao abrir: token do login já vale p/ o Drive
+  } catch (e) { mostrarMsg($('msgLogin'), e.message, 'erro'); }
 }
 function sair() {
   sessao = null; localStorage.removeItem(SESSAO_KEY);
@@ -190,7 +238,7 @@ function abrirFormProduto(id) {
   $('pDescricao').value = p ? p.descricao : '';
   fotosTemporarias = p ? [...p.fotos] : [];
   const lf = limiteFotos(u);
-  $('limiteFotosTexto').textContent = '(até ' + lf + (planoEfetivo(u) === 'gratis' ? ' no plano Grátis' : '') + ')';
+  $('limiteFotosTexto').textContent = lf === Infinity ? '(sem limite de fotos)' : '(até ' + lf + (planoEfetivo(u) === 'gratis' ? ' no plano Grátis' : '') + ')';
   renderizarGaleriaForm();
   mostrarAba('produto');
 }
@@ -236,7 +284,7 @@ function salvarProduto() {
 async function adicionarFotos(arquivos) {
   const u = usuarioAtual();
   const existente = produtoEditandoId ? u.produtos.find(x => x.id === produtoEditandoId) : null;
-  const teto = Math.min(10, Math.max(limiteFotos(u), existente ? (existente.fotos || []).length : 0));
+  const teto = Math.max(limiteFotos(u), existente ? (existente.fotos || []).length : 0);
   if (fotosTemporarias.length >= teto)
     return alert('Limite de fotos atingido (' + teto + (planoEfetivo(u) === 'gratis' ? ' no plano Grátis' : '') + '). Para mais fotos por produto, fale com o dono do app sobre um plano pago (aba Planos).');
   for (const arq of [...arquivos].slice(0, teto - fotosTemporarias.length)) {
@@ -502,8 +550,16 @@ const PLANOS = {
   gratis: { nome: 'Grátis', preco: 0, dias: 0, limiteProdutos: 30, limiteVendasMes: 100, limiteFotos: 3 },
   mensal: { nome: 'Mensal', preco: 29.90, dias: 30, limiteProdutos: Infinity, limiteVendasMes: Infinity, limiteFotos: 10 },
   trimestral: { nome: 'Trimestral', preco: 79.90, dias: 90, limiteProdutos: Infinity, limiteVendasMes: Infinity, limiteFotos: 10 },
-  anual: { nome: 'Anual', preco: 289.90, dias: 365, limiteProdutos: Infinity, limiteVendasMes: Infinity, limiteFotos: 10 }
+  anual: { nome: 'Anual', preco: 289.90, dias: 365, limiteProdutos: Infinity, limiteVendasMes: Infinity, limiteFotos: 10 },
+  // cortesia do dono (Marco e Flávia): ilimitado, sem custo, fora da vitrine
+  integral: { nome: 'Integral (cortesia)', preco: 0, dias: 0, limiteProdutos: Infinity, limiteVendasMes: Infinity, limiteFotos: Infinity }
 };
+/* Contas do dono e da Flávia: ao entrar pelo Google (e-mail verificado),
+   o plano Integral ilimitado é liberado automático, sem custo. */
+const EMAILS_INTEGRAIS = ['mnvteste@gmail.com', 'nv.papelariapresentes@gmail.com'];
+function ehContaIntegral(u) {
+  return !!(u && u.googleSub && EMAILS_INTEGRAIS.includes(String(u.email || '').toLowerCase()));
+}
 // Plano pago com vencimento passado cai para o Grátis, sem perder dados.
 // Pago sem data registrada (contas antigas/dono) não é rebaixado.
 function aplicarVencimento(u) {
@@ -516,6 +572,7 @@ function aplicarVencimento(u) {
 function planoEfetivo(u) {
   if (!u) return 'gratis';
   if (db.donoId && u.id === db.donoId) return 'anual'; // dono: acesso total
+  if (ehContaIntegral(u)) return 'integral'; // Marco/Flávia via Google: ilimitado
   aplicarVencimento(u);
   return PLANOS[u.plano] ? u.plano : 'gratis';
 }
@@ -545,9 +602,10 @@ function renderizarPlanos() {
   const plano = PLANOS[chaveAtual];
   const uso = chaveAtual === 'gratis' && !ehDono()
     ? ' · Uso: ' + u.produtos.length + '/' + plano.limiteProdutos + ' produtos · ' + vendasNoMes(u) + '/' + plano.limiteVendasMes + ' vendas neste mês · até ' + plano.limiteFotos + ' fotos/produto'
+    : chaveAtual === 'integral' ? ' · produtos, vendas e fotos sem limite, sem custo'
     : ' · produtos, vendas e fotos (até 10/produto) sem limite do plano Grátis';
-  $('meuPlano').innerHTML = `<div class="card"><strong>Seu plano atual:</strong> <span class="badge plano">${ehDono() ? 'Dono (acesso total)' : esc(plano.nome)}</span> ${chaveAtual === 'gratis' || ehDono() ? '· sem vencimento' : (u.planoAte ? '· válido até ' + u.planoAte : '· sem vencimento registrado')}${uso}${u.planoSolicitado ? '<br><span class="meta">Plano ' + esc(PLANOS[u.planoSolicitado].nome) + ' solicitado — aguardando o dono confirmar o pagamento e liberar.</span>' : ''}</div>`;
-  $('listaPlanos').innerHTML = Object.entries(PLANOS).map(([chave, p]) => `
+  $('meuPlano').innerHTML = `<div class="card"><strong>Seu plano atual:</strong> <span class="badge plano">${ehDono() ? 'Dono (acesso total)' : esc(plano.nome)}</span> ${chaveAtual === 'gratis' || chaveAtual === 'integral' || ehDono() ? '· sem vencimento' : (u.planoAte ? '· válido até ' + u.planoAte : '· sem vencimento registrado')}${uso}${u.planoSolicitado ? '<br><span class="meta">Plano ' + esc(PLANOS[u.planoSolicitado].nome) + ' solicitado — aguardando o dono confirmar o pagamento e liberar.</span>' : ''}</div>`;
+  $('listaPlanos').innerHTML = Object.entries(PLANOS).filter(([chave]) => chave !== 'integral').map(([chave, p]) => `
     <div class="card">
       <h2>${p.nome}</h2>
       <p style="font-size:24px;font-weight:800;color:var(--teal)">${p.preco === 0 ? 'R$ 0' : BRL(p.preco)}</p>
@@ -559,6 +617,7 @@ function renderizarPlanos() {
 function contratarPlano(chave) {
   const u = usuarioAtual();
   const p = PLANOS[chave];
+  if (chave === 'integral') return alert('O plano Integral é cortesia do dono e não é contratado por aqui.');
   if (chave === 'gratis') {
     if (planoEfetivo(u) === 'gratis') return alert('Você já está no plano Grátis (R$ 0, sem vencimento).');
     if (!confirm('Voltar para o plano Grátis? Seus dados continuam salvos, mas passam a valer os limites do Grátis (30 produtos, 100 vendas/mês, 3 fotos/produto).')) return;
@@ -603,7 +662,7 @@ function salvarAjustes() {
 /* ---------- servidor e migração de dados ---------- */
 function exportarBackup() {
   const u = usuarioAtual();
-  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas };
+  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas };
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -654,7 +713,7 @@ function garantirDrive(u) {
 function montarPayloadDrive(revision) {
   const u = usuarioAtual();
   return { app: 'NVPrint3d Comercial', versao: 2, exportadoEm: new Date().toISOString(),
-    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas,
+    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas,
     plano: u.plano, planoAte: u.planoAte,
     sync: { revision, updatedAt: new Date().toISOString(), deviceId: (localStorage.getItem('nvprint3d_device_id') || (() => { const d = uid(); localStorage.setItem('nvprint3d_device_id', d); return d; })()) } };
 }
@@ -676,6 +735,8 @@ window.NVDriveContexto = function () {
       try {
         u.produtos = remoto.produtos; u.vendas = remoto.vendas;
         if (remoto.ajustes) u.ajustes = remoto.ajustes;
+        if (remoto.usuario && remoto.usuario.googleSub) u.googleSub = remoto.usuario.googleSub;
+        if (remoto.plano) { u.plano = remoto.plano; u.planoAte = remoto.planoAte || null; }
         d.baseRevision = revision; d.fileId = fileId; d.dirty = false; d.lastSyncAt = new Date().toISOString(); d.conectadoAntes = true;
         u.servidor = 'drive';
         localStorage.setItem(DB_KEY, JSON.stringify(db));
@@ -731,6 +792,7 @@ async function recuperarContaDrive() {
       u = novoUsuario((dados.usuario && dados.usuario.nome) || email, email,
         (dados.usuario && dados.usuario.senhaHash) || '', (dados.usuario && dados.usuario.papel) || 'cliente');
       u.termosAceitosEm = (dados.usuario && dados.usuario.termosAceitosEm) || null;
+      u.googleSub = (dados.usuario && dados.usuario.googleSub) || null;
       db.usuarios.push(u);
     }
     u.produtos = dados.produtos || []; u.vendas = dados.vendas || [];
@@ -826,6 +888,7 @@ async function cadastrarCliente() {
 /* ---------- inicialização / eventos ---------- */
 function ligarEventos() {
   $('btnEntrar').onclick = entrar;
+  const bGoogle = $('btnGoogle'); if (bGoogle) bGoogle.onclick = entrarComGoogle;
   $('loginSenha').addEventListener('keydown', e => { if (e.key === 'Enter') entrar(); });
   $('linkCriarDono').onclick = e => { e.preventDefault(); $('cardCriarDono').classList.remove('escondido'); };
   $('btnCriarDono').onclick = criarDono;
