@@ -459,13 +459,36 @@ function alterarQtdCarrinho(indice, delta) {
   }
   salvarDB(); renderizarVendas();
 }
+
+/* Seletor de produto da aba Vendas: sempre com opção inicial
+   "Selecione um produto…" (nunca vazio nem pré-selecionado sem o
+   usuário escolher), lista todos os produtos (sem estoque fica
+   desabilitado, não some) e preserva a escolha ao re-renderizar. */
+function atualizarSeletorCarrinho(u) {
+  u = u || usuarioAtual(); if (!u) return;
+  const sel = $('carrinhoProduto'); if (!sel) return;
+  const anterior = sel.value;
+  const ordenados = u.produtos.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+  sel.innerHTML = '<option value="">Selecione um produto…</option>' + ordenados
+    .map(p => `<option value="${esc(p.id)}"${p.estoque > 0 ? '' : ' disabled'}>${esc(p.nome)} — ${BRL(p.preco)}${(p.unidadesPacote||1)>1 && p.precoPacote ? ' · pacote c/' + p.unidadesPacote + ' ' + BRL(p.precoPacote) : ''} (${p.estoque > 0 ? 'estoque ' + p.estoque : 'sem estoque'})</option>`).join('')
+    + (ordenados.length ? '' : '<option value="" disabled>Nenhum produto cadastrado — cadastre no catálogo</option>');
+  const aindaValido = ordenados.some(p => p.id === anterior && p.estoque > 0);
+  sel.value = aindaValido ? anterior : '';
+  atualizarTipoCarrinho(u);
+}
+function atualizarTipoCarrinho(u) {
+  u = u || usuarioAtual(); if (!u) return;
+  const sel = $('carrinhoProduto'), tipo = $('carrinhoTipo'); if (!sel || !tipo) return;
+  const p = u.produtos.find(x => x.id === sel.value);
+  const temPacote = !!(p && (p.unidadesPacote || 1) > 1 && p.precoPacote > 0);
+  const opPacote = tipo.querySelector ? tipo.querySelector('option[value="pacote"]') : null;
+  if (opPacote) { opPacote.disabled = !temPacote; opPacote.textContent = temPacote ? 'Pacote/caixa c/' + p.unidadesPacote : 'Pacote/caixa'; }
+  if (!temPacote) tipo.value = 'unidade';
+}
 function renderizarVendas() {
   const u = usuarioAtual(); if (!u) return;
   atualizarBadgeCarrinho();
-  const sel = $('carrinhoProduto');
-  if (sel) sel.innerHTML = u.produtos.filter(p => p.estoque > 0)
-    .map(p => `<option value="${p.id}">${esc(p.nome)} — ${BRL(p.preco)}${(p.unidadesPacote||1)>1 && p.precoPacote ? ' · pacote c/' + p.unidadesPacote + ' ' + BRL(p.precoPacote) : ''} (estoque ${p.estoque})</option>`).join('')
-    || '<option value="">Nenhum produto com estoque</option>';
+  atualizarSeletorCarrinho(u);
   const canais = $('listaCanais'); if (canais) canais.innerHTML = u.ajustes.canais.map(c => `<option value="${esc(c)}">`).join('');
   if ($('carrinhoData') && !$('carrinhoData').value) $('carrinhoData').value = hojeISO();
   if ($('carrinhoCanal') && !$('carrinhoCanal').value) $('carrinhoCanal').value = u.ajustes.canais[0] || 'Feira da Lua';
@@ -1508,7 +1531,10 @@ function ligarEventos() {
   $('btnGerarRelatorio').onclick = gerarRelatorio;
   $('btnRegistrarVenda').onclick = registrarVenda;
   const bAddCarrinho = $('btnAdicionarCarrinho');
+  const selCarrinho = $('carrinhoProduto');
+  if (selCarrinho) selCarrinho.addEventListener('change', () => atualizarTipoCarrinho());
   if (bAddCarrinho) bAddCarrinho.onclick = () => {
+    if (!$('carrinhoProduto').value) return mostrarMsg($('msgCarrinho'), 'Selecione um produto primeiro (toque na lista “Selecione um produto…”).', 'erro');
     const erro = adicionarAoCarrinho($('carrinhoProduto').value, $('carrinhoTipo').value, $('carrinhoQtd').value);
     if (erro) return mostrarMsg($('msgCarrinho'), erro, 'erro');
     mostrarMsg($('msgCarrinho'), 'Adicionado ao carrinho.', 'ok'); renderizarVendas();
