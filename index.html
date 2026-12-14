@@ -168,7 +168,7 @@
     <div id="aba-nfe" class="painel escondido">
       <h2>Importar nota fiscal (XML)</h2>
       <div class="card">
-        <p class="sub">Envie um ou vários XML de NF-e. O app lê os itens (nome, código de barras, quantidade e custo) para ajudar no cadastro e na precificação. <strong>Cada nota entra uma única vez:</strong> se a mesma NF-e for selecionada de novo, o app bloqueia e não soma o estoque outra vez.</p>
+        <p class="sub">Envie um ou vários XML de NF-e. O app lê os itens (nome, código de barras, quantidade e custo) para ajudar no cadastro e na precificação. <strong>Cada nota entra uma única vez:</strong> se a mesma NF-e for selecionada de novo, o app bloqueia e não soma o estoque outra vez. <strong>O que é importado:</strong> nome, código de barras, quantidade (estoque), custo unitário e fornecedor de cada item; o preço de venda nasce sugerido pela porcentagem sobre o custo (editável em massa ou por produto) e dá para buscar imagens na internet por código de barras/nome.</p>
         <input type="file" id="inputNfe" accept=".xml,text/xml" multiple>
         <div id="resultadoNfe" style="margin-top:12px"></div>
         <button class="btn sec" id="btnVoltarNfe">Voltar ao catálogo</button>

@@ -45,7 +45,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
     id: uid(), nome, email: email.toLowerCase(), senhaHash, papel: papel || 'cliente', googleSub: null, provedor: senhaHash ? 'email' : 'google',
     ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'gratis', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
     servidor: 'local', drive: { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false },
-    ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
+    ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, margemRevenda: 100, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
     produtos: [], vendas: [], nfeImportadas: [], ultimaImportacaoNfe: null
   };
 }
@@ -469,12 +469,104 @@ function parseNfe(texto) {
   const cnpj = tag(xml.getElementsByTagName('emit')[0] || xml, 'CNPJ');
   return { chave: chave || ('sem-chave:' + cnpj + ':' + tag(xml,'nNF') + ':' + tag(xml,'dhEmi')), numero: tag(xml,'nNF'), emissao: tag(xml,'dhEmi'), fornecedor, total: parseFloat(tag(xml,'vNF'))||itens.reduce((a,i)=>a+i.total,0), itens };
 }
+/* Preço de venda sugerido na importação: custo + margem % configurável,
+   arredondado p/ ,90. Manual sempre vence: % só preenche quem está sem preço
+   ou quando o dono manda aplicar em massa. */
+function margemRevenda(u) { const m = parseFloat(u.ajustes && u.ajustes.margemRevenda); return isFinite(m) && m >= 0 ? m : 100; }
+function precoSugerido(custo, margemPct) {
+  const v = (parseFloat(custo) || 0) * (1 + (parseFloat(margemPct) || 0) / 100);
+  if (v <= 0) return 0;
+  return Math.max(0.9, Math.ceil(v) - 0.1);
+}
+function aplicarMargemImportados(el) {
+  const u = garantirNfe(usuarioAtual());
+  const campo = $('margemNfeMassa') || $('margemNfe'); const pct = campo ? parseFloat(campo.value) : margemRevenda(u);
+  if (!isFinite(pct) || pct < 0) { if (el) el.innerHTML = '<div class="erro">Informe uma porcentagem válida (ex.: 40).</div>' + botoesNfeHTML(u), ligarBotoesNfe(el); return; }
+  u.ajustes.margemRevenda = pct;
+  const importados = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e'));
+  importados.forEach(x => { x.preco = precoSugerido(x.custo, pct); });
+  salvarDB(); renderizarCatalogo();
+  if (el) { el.innerHTML = `<div class="ok">Preço de venda recalculado em ${importados.length} produto(s) importados: custo + ${pct}% (arredondado p/ ,90). Para um valor diferente num produto, ajuste manual na lista abaixo ou no cadastro dele.</div>` + botoesNfeHTML(u); ligarBotoesNfe(el); }
+}
+function salvarPrecoManualNfe(id, valor, el) {
+  const u = garantirNfe(usuarioAtual()); const prod = u.produtos.find(x => x.id === id); if (!prod) return;
+  const v = parseFloat(String(valor).replace(',', '.'));
+  if (!isFinite(v) || v < 0) { alert('Informe um preço válido.'); return; }
+  prod.preco = v; salvarDB(); renderizarCatalogo();
+  if (el) { el.innerHTML = `<div class="ok">Preço de "${esc(prod.nome)}" salvo manualmente: ${BRL(v)}.</div>` + botoesNfeHTML(u); ligarBotoesNfe(el); }
+}
+/* Imagens automáticas (fontes livres, sem chave): 1) código de barras nas
+   bases abertas Open Products/Food/Beauty Facts; 2) nome simplificado no
+   Wikimedia Commons (imagem ilustrativa). Fonte fica gravada no produto.
+   Falha/timeout num produto não trava os outros. */
+async function buscarJsonTimeout(url, ms) {
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), ms || 8000) : null;
+  try { const r = await fetch(url, ctrl ? { signal: ctrl.signal } : {}); if (!r.ok) return null; return await r.json(); }
+  catch (e) { return null; } finally { if (timer) clearTimeout(timer); }
+}
+function termoBuscaImagem(nome) {
+  const parar = new Set(['DE','DA','DO','COM','SEM','PARA','POTE','CX','PCT','UN','UND','CORES','SORT','SORTIDAS']);
+  return (nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z]+/)
+    .filter(w => w.length > 2 && !parar.has(w.toUpperCase())).slice(0, 3).join(' ').toLowerCase();
+}
+async function buscarImagemProduto(prod) {
+  const codigo = String(prod.codigo || '').replace(/\D/g, '');
+  if (/^\d{8,14}$/.test(codigo)) {
+    for (const host of ['world.openproductsfacts.org', 'world.openfoodfacts.org', 'world.openbeautyfacts.org']) {
+      const d = await buscarJsonTimeout(`https://${host}/api/v2/product/${codigo}.json?fields=product_name,image_front_url,image_url`);
+      const img = d && d.product && (d.product.image_front_url || d.product.image_url);
+      if (img) return { url: img, fonte: host.replace('world.', '').replace('.org', '') + ' (código de barras)' };
+    }
+  }
+  const termo = termoBuscaImagem(prod.nome);
+  if (termo) {
+    const url = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&origin=*&gsrsearch=' + encodeURIComponent(termo + ' filetype:bitmap');
+    const d = await buscarJsonTimeout(url);
+    const paginas = d && d.query && d.query.pages ? Object.values(d.query.pages).sort((a, b) => (a.index || 0) - (b.index || 0)) : [];
+    for (const pg of paginas) {
+      const info = pg.imageinfo && pg.imageinfo[0];
+      if (info && /^image\/(jpeg|png|webp)/.test(info.mime || '') && (info.thumburl || info.url))
+        return { url: info.thumburl || info.url, fonte: 'Wikimedia Commons (busca por "' + termo + '", ilustrativa — confira)' };
+    }
+  }
+  return null;
+}
+async function buscarImagensImportados(el) {
+  const u = garantirNfe(usuarioAtual());
+  const alvos = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e') && !(x.fotos && x.fotos.length));
+  if (!alvos.length) { el.innerHTML = '<div class="aviso">Nenhum produto importado sem foto.</div>' + botoesNfeHTML(u); ligarBotoesNfe(el); return; }
+  let achadas = 0, semFoto = 0;
+  for (let i = 0; i < alvos.length; i++) {
+    el.innerHTML = `<div class="aviso">Buscando imagens… ${i + 1}/${alvos.length} (${achadas} achadas). Pode continuar usando o app.</div>`;
+    const r = await buscarImagemProduto(alvos[i]);
+    if (r) { alvos[i].fotos = [r.url]; alvos[i].fotoFonte = r.fonte; achadas++; salvarDB(); }
+    else semFoto++;
+  }
+  renderizarCatalogo();
+  el.innerHTML = `<div class="${achadas ? 'ok' : 'aviso'}">Imagens: ${achadas} produto(s) com foto automática (fonte gravada em cada produto), ${semFoto} sem foto nas fontes livres — esses dá para fotografar no cadastro. Confira se a imagem ilustrativa combina com o produto.</div>` + botoesNfeHTML(u);
+  ligarBotoesNfe(el);
+}
 function garantirNfe(u) { if (!Array.isArray(u.nfeImportadas)) u.nfeImportadas = []; if (!('ultimaImportacaoNfe' in u)) u.ultimaImportacaoNfe = null; return u; }
 function botoesNfeHTML(u) {
   garantirNfe(u);
   const ult = u.ultimaImportacaoNfe;
   const importados = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e'));
-  return `<p style="display:flex;gap:8px;flex-wrap:wrap">
+  const semFoto = importados.filter(x => !(x.fotos && x.fotos.length)).length;
+  return `${importados.length ? `<div class="card" style="margin:10px 0">
+      <strong>Preço de venda dos importados</strong>
+      <p class="sub">Porcentagem sobre o custo (ex.: 40 = custo + 40%), arredondado p/ ,90. Aplica em todos de uma vez; valor manual por produto na lista abaixo vence.</p>
+      <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="margemNfeMassa" type="number" min="0" step="1" value="${margemRevenda(u)}" style="width:90px"> <span>%</span>
+        <button class="btn" id="btnAplicarMargemNfe">Aplicar % em todos (${importados.length})</button>
+        ${semFoto ? `<button class="btn sec" id="btnImagensNfe">Buscar imagens na internet (${semFoto} sem foto)</button>` : ''}
+      </p>
+      <details><summary>Ajustar preço manual por produto</summary>
+      <table><tr><th>Produto</th><th>Custo</th><th>Preço venda (R$)</th><th></th></tr>
+      ${importados.map(x=>`<tr><td>${esc(x.nome)}${x.fotoFonte?`<div class="meta">Foto: ${esc(x.fotoFonte)}</div>`:''}</td><td>${BRL(x.custo)}</td><td><input type="number" min="0" step="0.01" value="${(+x.preco||0).toFixed(2)}" id="precoManual-${x.id}" style="width:110px"></td><td><button class="btn sec peq" data-preco-manual="${x.id}">Salvar</button></td></tr>`).join('')}
+      </table></details>
+    </div>` : ''}
+  <p style="display:flex;gap:8px;flex-wrap:wrap">
     ${ult ? `<button class="btn sec" id="btnDesfazerNfe">Desfazer última importação (NF-e ${esc(ult.notas.map(n=>n.numero).join(', '))})</button>` : ''}
     ${importados.length ? `<button class="btn sec" id="btnZerarEstoqueNfe">Zerar estoque dos ${importados.length} produtos importados de NF-e (teste)</button>` : ''}
   </p>`;
@@ -482,6 +574,9 @@ function botoesNfeHTML(u) {
 function ligarBotoesNfe(el) {
   const bd = $('btnDesfazerNfe'); if (bd) bd.onclick = () => desfazerUltimaImportacaoNfe(el);
   const bz = $('btnZerarEstoqueNfe'); if (bz) bz.onclick = () => zerarEstoqueImportadoNfe(el);
+  const bm = $('btnAplicarMargemNfe'); if (bm) bm.onclick = () => aplicarMargemImportados(el);
+  const bi = $('btnImagensNfe'); if (bi) bi.onclick = () => buscarImagensImportados(el);
+  el.querySelectorAll('[data-preco-manual]').forEach(b => b.onclick = () => salvarPrecoManualNfe(b.dataset.precoManual, ($('precoManual-' + b.dataset.precoManual) || {}).value, el));
 }
 function desfazerUltimaImportacaoNfe(el) {
   const u = garantirNfe(usuarioAtual()); const ult = u.ultimaImportacaoNfe;
@@ -533,11 +628,16 @@ async function importarNfe(arquivos) {
     notas.map(n => `<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}</div>`).join('') +
     (erros.length ? `<div class="erro">${esc(erros.join(' '))}</div>` : '') +
     `<div id="msgImportacaoNfe"></div>
+     <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label>Margem sobre o custo:</label>
+       <input id="margemNfe" type="number" min="0" step="1" value="${margemRevenda(u)}" style="width:90px"> <span>% (ex.: 40)</span>
+       <button class="btn sec" id="btnRecalcularPrecosNfe">Recalcular preços sugeridos</button></p>
      <p><button class="btn" id="btnImportarTodosNfe">Importar todos (${itens.length}) somando estoque dos repetidos</button></p>
-     <table><tr><th>Produto</th><th>Código</th><th>Qtd</th><th>Custo unit.</th><th></th></tr>
-     ${itens.map((it,i)=>`<tr><td>${esc(it.nome)}</td><td>${esc(it.codigo)}</td><td>${it.qtd}</td><td>${BRL(it.custo)}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`).join('')}</table>` +
+     <table><tr><th>Produto</th><th>Código</th><th>Qtd</th><th>Custo unit.</th><th>Preço venda (editável)</th><th></th></tr>
+     ${itens.map((it,i)=>`<tr><td>${esc(it.nome)}</td><td>${esc(it.codigo)}</td><td>${it.qtd}</td><td>${BRL(it.custo)}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" data-custo="${it.custo}" value="${precoSugerido(it.custo, margemRevenda(u)).toFixed(2)}" style="width:110px"></td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`).join('')}</table>` +
     botoesNfeHTML(u);
   ligarBotoesNfe(el);
+  const br = $('btnRecalcularPrecosNfe');
+  if (br) br.onclick = () => { const pct = parseFloat($('margemNfe').value); if (!isFinite(pct) || pct < 0) return alert('Informe uma porcentagem válida (ex.: 40).'); u.ajustes.margemRevenda = pct; salvarDB(); itens.forEach((it, i) => { const c = $('precoNfe-' + i); if (c) c.value = precoSugerido(it.custo, pct).toFixed(2); }); };
   $('btnImportarTodosNfe').onclick = (ev) => {
     ev.target.disabled = true; ev.target.textContent = 'Importando…';
     // Reconfere a trava no clique (outra aba/aparelho pode ter importado)
@@ -549,12 +649,18 @@ async function importarNfe(arquivos) {
     }
     const chavesValidas = new Set(notasValidas.map(n => n.chave));
     let novos = 0, somados = 0, barrados = 0; const movimentos = [];
+    const pctMargem = parseFloat(($('margemNfe') || {}).value);
+    if (isFinite(pctMargem) && pctMargem >= 0) u.ajustes.margemRevenda = pctMargem;
     for (const it of itens.filter(i => chavesValidas.has(i.chaveNota))) {
       const qtd = Math.round(it.qtd);
+      const idx = itens.indexOf(it);
+      const campoPreco = $('precoNfe-' + idx);
+      const precoManual = campoPreco ? parseFloat(campoPreco.value) : NaN;
+      const precoVenda = isFinite(precoManual) && precoManual >= 0 ? precoManual : precoSugerido(it.custo, margemRevenda(u));
       const ex = u.produtos.find(x => x.codigo && x.codigo === it.codigo);
-      if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); ex.estoque += qtd; ex.custo = it.custo; somados++; continue; }
+      if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); ex.estoque += qtd; ex.custo = it.custo; if (!ex.preco) ex.preco = precoVenda; somados++; continue; }
       if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
-      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', estoque: qtd, custo: it.custo, preco: 0, fornecedor: it.fornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + BRL(it.custo) + ' · definir preço de venda' });
+      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', estoque: qtd, custo: it.custo, preco: precoVenda, fornecedor: it.fornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + BRL(it.custo) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
       u.produtos.push(novo); movimentos.push({ produtoId: novo.id, qtd, criado: true }); novos++;
     }
     const registro = notasValidas.map(n => ({ chave: n.chave, numero: n.numero, fornecedor: n.fornecedor, total: n.total, em: new Date().toISOString() }));
@@ -562,15 +668,15 @@ async function importarNfe(arquivos) {
     u.ultimaImportacaoNfe = { em: new Date().toISOString(), notas: registro, movimentos };
     salvarDB(); renderizarCatalogo();
     ev.target.textContent = 'Importado ✓';
-    $('msgImportacaoNfe').innerHTML = `<div class="${barrados ? 'aviso' : 'ok'}">Importação concluída uma única vez: ${novos} novos · ${somados} estoque somado${barrados ? ' · ' + barrados + ' barrados pelo limite do plano Grátis (30 produtos)' : ''}. Preço de venda ficou 0 — ajuste antes de vender. Errou? Use "Desfazer última importação" abaixo.</div>`;
+    $('msgImportacaoNfe').innerHTML = `<div class="${barrados ? 'aviso' : 'ok'}">Importação concluída uma única vez: ${novos} novos · ${somados} estoque somado${barrados ? ' · ' + barrados + ' barrados pelo limite do plano Grátis (30 produtos)' : ''}. Preço de venda sugerido (custo + ${margemRevenda(u)}%) já preenchido — ajuste % em massa ou valor manual abaixo. Errou? Use "Desfazer última importação" abaixo.</div>`;
     const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el);
   };
   el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
     const it = itens[+b.dataset.nfe]; abrirFormProduto(null);
     $('pNome').value = it.nome; $('pCodigo').value = it.codigo; $('pFornecedor').value = it.fornecedor;
-    $('pTipo').value = 'outro'; $('pEstoque').value = Math.round(it.qtd);
+    $('pTipo').value = 'outro'; $('pEstoque').value = Math.round(it.qtd); const cp = $('precoNfe-' + b.dataset.nfe); $('pPreco').value = cp ? cp.value : precoSugerido(it.custo, margemRevenda(u));
     $('pDescricao').value = 'Custo NF-e ' + BRL(it.custo) + ' · cód. fornecedor ' + it.codigoFornecedor;
-    alert('Item pré-preenchido. Informe o preço de venda e salve.');
+    alert('Item pré-preenchido com preço sugerido. Confira e salve.');
   });
 }
 
