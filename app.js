@@ -34,7 +34,7 @@ function ehDono() { return usuarioAtual() && db.donoId === usuarioAtual().id; }
 function novoUsuario(nome, email, senhaHash, papel) {
   return {
     id: uid(), nome, email: email.toLowerCase(), senhaHash, papel: papel || 'cliente',
-    ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'mensal', planoAte: null,
+    ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'gratis', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
     servidor: 'local',
     ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
     produtos: [], vendas: []
@@ -49,9 +49,10 @@ async function entrar() {
   const email = $('loginEmail').value.trim().toLowerCase();
   const senha = $('loginSenha').value;
   const u = db.usuarios.find(x => x.email === email);
-  if (!u) return mostrarMsg($('msgLogin'), 'E-mail não encontrado. Peça ao dono do app para criar sua conta.', 'erro');
+  if (!u) return mostrarMsg($('msgLogin'), 'E-mail não encontrado neste aparelho. Crie sua conta grátis abaixo ou, se já tem plano pago, fale com o dono do app.', 'erro');
   if (!u.ativo) return mostrarMsg($('msgLogin'), 'Sua conta está bloqueada. Fale com o administrador.', 'erro');
   if (u.senhaHash !== await sha256(senha)) return mostrarMsg($('msgLogin'), 'Senha incorreta.', 'erro');
+  aplicarVencimento(u);
   u.ultimoAcesso = new Date().toISOString();
   sessao = { usuarioId: u.id };
   localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
@@ -69,6 +70,24 @@ async function criarDono() {
   salvarDB();
   mostrarTelaApp();
 }
+async function criarContaGratis() {
+  const nome = $('gratisNome').value.trim(), email = $('gratisEmail').value.trim().toLowerCase(), senha = $('gratisSenha').value;
+  if (!nome || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || senha.length < 4)
+    return mostrarMsg($('msgGratis'), 'Preencha nome, um e-mail válido e uma senha com pelo menos 4 caracteres.', 'erro');
+  if (!$('gratisAceite').checked)
+    return mostrarMsg($('msgGratis'), 'Para criar a conta grátis, aceite os termos de uso e a privacidade.', 'erro');
+  if (db.usuarios.some(u => u.email === email))
+    return mostrarMsg($('msgGratis'), 'Já existe uma conta com este e-mail neste aparelho. Entre com sua senha acima.', 'erro');
+  const u = novoUsuario(nome, email, await sha256(senha), 'cliente');
+  u.plano = 'gratis'; u.planoAte = null; // R$ 0, sem vencimento
+  u.termosAceitosEm = new Date().toISOString();
+  u.ultimoAcesso = new Date().toISOString();
+  db.usuarios.push(u);
+  sessao = { usuarioId: u.id };
+  localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
+  salvarDB();
+  mostrarTelaApp();
+}
 function sair() {
   sessao = null; localStorage.removeItem(SESSAO_KEY);
   $('telaApp').classList.add('escondido'); $('telaLogin').classList.remove('escondido');
@@ -77,6 +96,7 @@ function sair() {
 function mostrarTelaApp() {
   const u = usuarioAtual();
   if (!u) return;
+  if (aplicarVencimento(u)) salvarDB();
   $('telaLogin').classList.add('escondido');
   $('telaApp').classList.remove('escondido');
   $('btnSair').classList.remove('escondido');
@@ -134,6 +154,8 @@ function venderRapido(id) {
   const u = usuarioAtual();
   const p = u.produtos.find(x => x.id === id);
   if (!p || p.estoque <= 0) return alert('Produto sem estoque.');
+  const erroLimite = erroLimiteVendas(u, hojeISO());
+  if (erroLimite) return alert(erroLimite);
   const canal = prompt('Canal / Feira da venda:', u.ajustes.canais[0] || 'Feira da Lua') || 'Feira da Lua';
   p.estoque -= 1;
   u.vendas.push({ id: uid(), produtoId: p.id, nome: p.nome, quantidade: 1, precoUnit: p.preco, total: p.preco, canal, data: hojeISO() });
@@ -157,6 +179,8 @@ function abrirFormProduto(id) {
   $('pFornecedor').value = p ? p.fornecedor : '';
   $('pDescricao').value = p ? p.descricao : '';
   fotosTemporarias = p ? [...p.fotos] : [];
+  const lf = limiteFotos(u);
+  $('limiteFotosTexto').textContent = '(até ' + lf + (planoEfetivo(u) === 'gratis' ? ' no plano Grátis' : '') + ')';
   renderizarGaleriaForm();
   mostrarAba('produto');
 }
@@ -177,6 +201,13 @@ function salvarProduto() {
   const preco = parseFloat($('pPreco').value) || 0;
   if (!nome) return alert('Informe o nome do produto.');
   if (fotosTemporarias.length > 10) return alert('No máximo 10 fotos por produto.');
+  const existente = produtoEditandoId ? u.produtos.find(x => x.id === produtoEditandoId) : null;
+  if (!existente && u.produtos.length >= limiteProdutos(u))
+    return alert('Limite do plano Grátis atingido: ' + limiteProdutos(u) + ' produtos. Para cadastrar mais, fale com o dono do app sobre um plano pago (aba Planos). Seus produtos atuais continuam salvos.');
+  // Editar produto que já tinha fotos acima do teto não trava: só não pode passar do que já tinha.
+  const tetoFotos = Math.max(limiteFotos(u), existente ? (existente.fotos || []).length : 0);
+  if (fotosTemporarias.length > tetoFotos)
+    return alert('Limite do plano Grátis: ' + limiteFotos(u) + ' fotos por produto. Remova fotos ou fale com o dono do app sobre um plano pago (aba Planos).');
   const dados = {
     nome, tipo: $('pTipo').value, filamento: $('pFilamento').value,
     peso: parseFloat($('pPeso').value) || 0, tempo: parseFloat($('pTempo').value) || 0,
@@ -185,7 +216,7 @@ function salvarProduto() {
     descricao: $('pDescricao').value.trim(), fotos: [...fotosTemporarias]
   };
   if (produtoEditandoId) {
-    const p = u.produtos.find(x => x.id === produtoEditandoId);
+    const p = existente;
     Object.assign(p, dados);
   } else {
     u.produtos.push(novoProduto(dados));
@@ -193,7 +224,12 @@ function salvarProduto() {
   salvarDB(); mostrarAba('catalogo'); renderizarCatalogo();
 }
 async function adicionarFotos(arquivos) {
-  for (const arq of [...arquivos].slice(0, 10 - fotosTemporarias.length)) {
+  const u = usuarioAtual();
+  const existente = produtoEditandoId ? u.produtos.find(x => x.id === produtoEditandoId) : null;
+  const teto = Math.min(10, Math.max(limiteFotos(u), existente ? (existente.fotos || []).length : 0));
+  if (fotosTemporarias.length >= teto)
+    return alert('Limite de fotos atingido (' + teto + (planoEfetivo(u) === 'gratis' ? ' no plano Grátis' : '') + '). Para mais fotos por produto, fale com o dono do app sobre um plano pago (aba Planos).');
+  for (const arq of [...arquivos].slice(0, teto - fotosTemporarias.length)) {
     const dataUrl = await reduzirImagem(arq, 900);
     if (dataUrl) fotosTemporarias.push(dataUrl);
   }
@@ -442,6 +478,8 @@ function registrarVenda() {
   if (!p) return mostrarMsg($('msgVenda'), 'Cadastre um produto primeiro.', 'erro');
   const qtd = parseInt($('vendaQtd').value) || 1;
   if (qtd > p.estoque) return mostrarMsg($('msgVenda'), 'Quantidade maior que o estoque (' + p.estoque + ').', 'erro');
+  const erroLimite = erroLimiteVendas(u, $('vendaData').value || hojeISO());
+  if (erroLimite) return mostrarMsg($('msgVenda'), erroLimite, 'erro');
   const canal = $('vendaCanal').value.trim() || 'Feira da Lua';
   p.estoque -= qtd;
   u.vendas.push({ id: uid(), produtoId: p.id, nome: p.nome, quantidade: qtd, precoUnit: p.preco, total: p.preco * qtd, canal, data: $('vendaData').value || hojeISO() });
@@ -451,40 +489,83 @@ function registrarVenda() {
 
 /* ---------- planos ---------- */
 const PLANOS = {
-  mensal: { nome: 'Mensal', preco: 29.90, dias: 30 },
-  trimestral: { nome: 'Trimestral', preco: 79.90, dias: 90 },
-  anual: { nome: 'Anual', preco: 289.90, dias: 365 }
+  gratis: { nome: 'Grátis', preco: 0, dias: 0, limiteProdutos: 30, limiteVendasMes: 100, limiteFotos: 3 },
+  mensal: { nome: 'Mensal', preco: 29.90, dias: 30, limiteProdutos: Infinity, limiteVendasMes: Infinity, limiteFotos: 10 },
+  trimestral: { nome: 'Trimestral', preco: 79.90, dias: 90, limiteProdutos: Infinity, limiteVendasMes: Infinity, limiteFotos: 10 },
+  anual: { nome: 'Anual', preco: 289.90, dias: 365, limiteProdutos: Infinity, limiteVendasMes: Infinity, limiteFotos: 10 }
 };
+// Plano pago com vencimento passado cai para o Grátis, sem perder dados.
+// Pago sem data registrada (contas antigas/dono) não é rebaixado.
+function aplicarVencimento(u) {
+  if (u && u.plano && u.plano !== 'gratis' && u.planoAte && u.planoAte < hojeISO()) {
+    u.planoAnterior = u.plano; u.plano = 'gratis'; u.planoAte = null;
+    return true;
+  }
+  return false;
+}
+function planoEfetivo(u) {
+  if (!u) return 'gratis';
+  if (db.donoId && u.id === db.donoId) return 'anual'; // dono: acesso total
+  aplicarVencimento(u);
+  return PLANOS[u.plano] ? u.plano : 'gratis';
+}
+function limites(u) { return PLANOS[planoEfetivo(u)]; }
+function limiteProdutos(u) { return limites(u).limiteProdutos; }
+function limiteFotos(u) { return limites(u).limiteFotos; }
+function vendasNoMes(u, dataISO) {
+  const mes = (dataISO || hojeISO()).slice(0, 7);
+  return u.vendas.filter(v => (v.data || '').slice(0, 7) === mes).length;
+}
+function erroLimiteVendas(u, dataISO) {
+  const lim = limites(u).limiteVendasMes;
+  if (vendasNoMes(u, dataISO) >= lim)
+    return 'Limite do plano Grátis atingido: ' + lim + ' vendas neste mês. Para registrar mais vendas, fale com o dono do app sobre um plano pago (aba Planos). Suas vendas atuais continuam salvas.';
+  return null;
+}
+function aplicarPlano(u, chave) {
+  u.plano = chave; u.planoSolicitado = null;
+  if (chave === 'gratis' || !PLANOS[chave].dias) { u.planoAte = null; return; }
+  const ate = new Date(); ate.setDate(ate.getDate() + PLANOS[chave].dias);
+  u.planoAte = ate.toISOString().slice(0, 10);
+}
 function renderizarPlanos() {
   const u = usuarioAtual(); if (!u) return;
-  const plano = PLANOS[u.plano] || PLANOS.mensal;
-  $('meuPlano').innerHTML = `<div class="card"><strong>Seu plano atual:</strong> <span class="badge plano">${esc(plano.nome)}</span> ${u.planoAte ? '· válido até ' + u.planoAte : '· sem vencimento registrado'}</div>`;
+  if (aplicarVencimento(u)) salvarDB();
+  const chaveAtual = planoEfetivo(u);
+  const plano = PLANOS[chaveAtual];
+  const uso = chaveAtual === 'gratis' && !ehDono()
+    ? ' · Uso: ' + u.produtos.length + '/' + plano.limiteProdutos + ' produtos · ' + vendasNoMes(u) + '/' + plano.limiteVendasMes + ' vendas neste mês · até ' + plano.limiteFotos + ' fotos/produto'
+    : ' · produtos, vendas e fotos (até 10/produto) sem limite do plano Grátis';
+  $('meuPlano').innerHTML = `<div class="card"><strong>Seu plano atual:</strong> <span class="badge plano">${ehDono() ? 'Dono (acesso total)' : esc(plano.nome)}</span> ${chaveAtual === 'gratis' || ehDono() ? '· sem vencimento' : (u.planoAte ? '· válido até ' + u.planoAte : '· sem vencimento registrado')}${uso}${u.planoSolicitado ? '<br><span class="meta">Plano ' + esc(PLANOS[u.planoSolicitado].nome) + ' solicitado — aguardando o dono confirmar o pagamento e liberar.</span>' : ''}</div>`;
   $('listaPlanos').innerHTML = Object.entries(PLANOS).map(([chave, p]) => `
     <div class="card">
       <h2>${p.nome}</h2>
-      <p style="font-size:24px;font-weight:800;color:var(--teal)">${BRL(p.preco)}</p>
-      <p class="sub">${p.dias === 30 ? 'por mês' : p.dias === 90 ? 'a cada 3 meses' : 'por ano'}</p>
-      <button class="btn" data-contratar="${chave}" style="width:100%">${u.plano === chave ? 'Plano atual' : 'Contratar'}</button>
+      <p style="font-size:24px;font-weight:800;color:var(--teal)">${p.preco === 0 ? 'R$ 0' : BRL(p.preco)}</p>
+      <p class="sub">${chave === 'gratis' ? 'para sempre, sem vencimento<br>30 produtos · 100 vendas/mês · 3 fotos/produto' : (p.dias === 30 ? 'por mês' : p.dias === 90 ? 'a cada 3 meses' : 'por ano') + '<br>sem os limites do Grátis (até 10 fotos/produto)'}</p>
+      <button class="btn" data-contratar="${chave}" style="width:100%" ${chaveAtual === chave && !ehDono() ? 'disabled' : ''}>${chaveAtual === chave && !ehDono() ? 'Plano atual' : chave === 'gratis' ? 'Usar o Grátis' : 'Contratar'}</button>
     </div>`).join('');
   document.querySelectorAll('[data-contratar]').forEach(b => b.onclick = () => contratarPlano(b.dataset.contratar));
 }
 function contratarPlano(chave) {
   const u = usuarioAtual();
   const p = PLANOS[chave];
+  if (chave === 'gratis') {
+    if (planoEfetivo(u) === 'gratis') return alert('Você já está no plano Grátis (R$ 0, sem vencimento).');
+    if (!confirm('Voltar para o plano Grátis? Seus dados continuam salvos, mas passam a valer os limites do Grátis (30 produtos, 100 vendas/mês, 3 fotos/produto).')) return;
+    aplicarPlano(u, 'gratis'); salvarDB(); renderizarPlanos();
+    return alert('Plano Grátis ativo, sem vencimento. Seus dados foram mantidos.');
+  }
+  // Plano pago NUNCA é ativado pelo cliente sozinho: registra a solicitação
+  // e orienta o pagamento; só o dono libera (painel Clientes / cadastro).
+  u.planoSolicitado = chave; u.planoSolicitadoEm = new Date().toISOString();
+  salvarDB(); renderizarPlanos();
   if (db.linkPagamento) {
-    // Com link de pagamento, o plano só é ativado pelo dono após confirmar o pagamento.
     const url = db.linkPagamento + (db.linkPagamento.includes('?') ? '&' : '?') + 'plano=' + chave;
-    if (confirm('Você será levado ao pagamento do plano ' + p.nome + ' (' + BRL(p.preco) + '). Continuar?')) window.open(url, '_blank');
-    alert('Após a confirmação do pagamento, o administrador ativa o seu plano ' + p.nome + '.');
+    if (confirm('Você será levado ao pagamento do plano ' + p.nome + ' (' + BRL(p.preco) + '). O plano só é ativado pelo dono após a confirmação do pagamento. Continuar?')) window.open(url, '_blank');
+    alert('Depois de pagar, avise o dono do app: ele confirma o pagamento e libera o plano ' + p.nome + ' na sua conta. Até lá, você continua no plano atual.');
     return;
   }
-  // Sem link configurado, o pagamento é combinado direto com o administrador:
-  // registra a escolha e o vencimento; o dono confirma e pode bloquear se não pagar.
-  u.plano = chave;
-  const ate = new Date(); ate.setDate(ate.getDate() + p.dias);
-  u.planoAte = ate.toISOString().slice(0, 10);
-  salvarDB(); renderizarPlanos();
-  alert('Plano ' + p.nome + ' selecionado, válido até ' + u.planoAte + '. Combine o pagamento com o administrador.');
+  alert('Para contratar o plano ' + p.nome + ' (' + BRL(p.preco) + '), combine o pagamento direto com o dono do app. Ele libera o plano na sua conta após confirmar o pagamento — por aqui o plano pago não é ativado sozinho. Até lá, você continua no plano atual.');
 }
 
 /* ---------- ajustes ---------- */
@@ -565,13 +646,26 @@ function renderizarClientes() {
         <strong>${esc(c.nome)}</strong> · ${esc(c.email)}<br>
         <span class="badge ${c.ativo ? 'ativo' : 'bloqueado'}">${c.ativo ? 'Ativo' : 'Bloqueado'}</span>
         <span class="badge plano">${esc((PLANOS[c.plano] || {}).nome || c.plano)}${c.planoAte ? ' até ' + c.planoAte : ''}</span>
-        <div class="meta">${c.produtos.length} produto(s) · ${c.vendas.length} venda(s) · ${BRL(totalVendas)} · último acesso: ${c.ultimoAcesso ? new Date(c.ultimoAcesso).toLocaleString('pt-BR') : 'nunca'}</div>
+        ${c.planoSolicitado ? '<span class="badge">solicitou ' + esc(PLANOS[c.planoSolicitado].nome) + ' — liberar após pagamento</span>' : ''}<div class="meta">${c.produtos.length} produto(s) · ${c.vendas.length} venda(s) · ${BRL(totalVendas)} · último acesso: ${c.ultimoAcesso ? new Date(c.ultimoAcesso).toLocaleString('pt-BR') : 'nunca'}</div>
       </div>
       <div class="linha">
+        ${c.planoSolicitado ? `<button class="btn sec peq" data-liberar-plano="${c.id}">Liberar ${esc(PLANOS[c.planoSolicitado].nome)}</button>` : ''}
+        <button class="btn sec peq" data-plano-cliente="${c.id}">Trocar plano</button>
         <button class="btn sec peq" data-bloquear="${c.id}">${c.ativo ? 'Bloquear' : 'Liberar'}</button>
         <button class="btn sec peq" data-senha="${c.id}">Redefinir senha</button>
       </div></div>`;
     }).join('') : '<p class="sub">Nenhum cliente cadastrado ainda.</p>');
+  el.querySelectorAll('[data-liberar-plano]').forEach(b => b.onclick = () => {
+    const c = db.usuarios.find(x => x.id === b.dataset.liberarPlano);
+    if (!confirm('Confirmar pagamento e liberar o plano ' + PLANOS[c.planoSolicitado].nome + ' para ' + c.email + '?')) return;
+    aplicarPlano(c, c.planoSolicitado); salvarDB(); renderizarClientes();
+  });
+  el.querySelectorAll('[data-plano-cliente]').forEach(b => b.onclick = () => {
+    const c = db.usuarios.find(x => x.id === b.dataset.planoCliente);
+    const escolha = prompt('Plano para ' + c.email + ' (gratis, mensal, trimestral ou anual):', c.plano || 'gratis');
+    if (!escolha || !PLANOS[escolha.trim().toLowerCase()]) return alert('Plano inválido. Use: gratis, mensal, trimestral ou anual.');
+    aplicarPlano(c, escolha.trim().toLowerCase()); salvarDB(); renderizarClientes();
+  });
   el.querySelectorAll('[data-bloquear]').forEach(b => b.onclick = () => {
     const c = db.usuarios.find(x => x.id === b.dataset.bloquear);
     c.ativo = !c.ativo; salvarDB(); renderizarClientes();
@@ -589,9 +683,7 @@ async function cadastrarCliente() {
   if (!nome || !email || senha.length < 4) return mostrarMsg($('msgCliente'), 'Preencha nome, e-mail e senha (mín. 4 caracteres).', 'erro');
   if (db.usuarios.some(u => u.email === email)) return mostrarMsg($('msgCliente'), 'Já existe uma conta com este e-mail.', 'erro');
   const c = novoUsuario(nome, email, await sha256(senha), 'cliente');
-  c.plano = $('cPlano').value;
-  const ate = new Date(); ate.setDate(ate.getDate() + PLANOS[c.plano].dias);
-  c.planoAte = ate.toISOString().slice(0, 10);
+  aplicarPlano(c, $('cPlano').value); // grátis: sem vencimento; pago: vencimento pelos dias do plano
   db.usuarios.push(c); salvarDB();
   $('cNome').value = ''; $('cEmail').value = ''; $('cSenha').value = '';
   mostrarMsg($('msgCliente'), 'Cliente cadastrado: ' + email + ' (plano ' + PLANOS[c.plano].nome + ').', 'ok');
@@ -604,6 +696,7 @@ function ligarEventos() {
   $('loginSenha').addEventListener('keydown', e => { if (e.key === 'Enter') entrar(); });
   $('linkCriarDono').onclick = e => { e.preventDefault(); $('cardCriarDono').classList.remove('escondido'); };
   $('btnCriarDono').onclick = criarDono;
+  $('btnCriarGratis').onclick = criarContaGratis;
   $('btnSair').onclick = sair;
   document.querySelectorAll('#abas button').forEach(b => b.onclick = () => mostrarAba(b.dataset.aba));
   $('buscaTexto').addEventListener('input', renderizarCatalogo);

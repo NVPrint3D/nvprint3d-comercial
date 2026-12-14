@@ -1,5 +1,5 @@
 /* Service worker simples: deixa o app abrir offline depois da primeira visita. */
-const CACHE = 'nvprint3d-comercial-v1';
+const CACHE = 'nvprint3d-comercial-v2';
 const ARQUIVOS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));

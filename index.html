@@ -28,7 +28,23 @@
       <label for="loginSenha">Senha</label>
       <input id="loginSenha" type="password" placeholder="Sua senha" autocomplete="current-password">
       <button class="btn" id="btnEntrar" style="width:100%">Entrar</button>
-      <p class="sub" style="margin-top:12px">Primeira vez aqui? O dono do app cria sua conta no painel de administração. Se você é o dono e ainda não tem conta, <a href="#" id="linkCriarDono">crie a conta do dono</a>.</p>
+      <p class="sub" style="margin-top:12px">Primeira vez aqui? Crie sua conta grátis no card abaixo e comece a usar. Os planos pagos são liberados pelo dono do app. Se você é o dono e ainda não tem conta, <a href="#" id="linkCriarDono">crie a conta do dono</a>.</p>
+    </div>
+    <div class="card" id="cardCriarGratis">
+      <h2>Criar conta grátis</h2>
+      <p class="sub">Plano <strong>Grátis — R$ 0, sem vencimento</strong>: até 30 produtos, 100 vendas por mês e 3 fotos por produto. Sem cartão. Para limites maiores, fale com o dono sobre os planos pagos.</p>
+      <div id="msgGratis"></div>
+      <label for="gratisNome">Nome</label>
+      <input id="gratisNome" placeholder="Seu nome">
+      <label for="gratisEmail">E-mail</label>
+      <input id="gratisEmail" type="email" placeholder="voce@email.com" autocomplete="username">
+      <label for="gratisSenha">Senha</label>
+      <input id="gratisSenha" type="password" placeholder="Crie uma senha (mín. 4 caracteres)" autocomplete="new-password">
+      <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;margin-top:12px">
+        <input id="gratisAceite" type="checkbox" style="width:auto;margin-top:3px">
+        <span>Li e aceito os termos de uso e a privacidade: uso o app por minha conta; meus dados (produtos, vendas e fotos) ficam salvos neste aparelho/navegador e sou responsável por fazer backup; o plano Grátis tem os limites acima e planos pagos só são ativados pelo dono após o pagamento.</span>
+      </label>
+      <button class="btn" id="btnCriarGratis" style="width:100%">Criar conta grátis e entrar</button>
     </div>
     <div class="card escondido" id="cardCriarDono">
       <h2>Criar conta do dono</h2>
@@ -101,7 +117,7 @@
         <label for="pDescricao">Descrição</label>
         <textarea id="pDescricao" rows="2" placeholder="Descrição do produto"></textarea>
 
-        <h2 style="margin-top:16px">Fotos do produto <span class="meta" style="font-weight:400">(até 10)</span></h2>
+        <h2 style="margin-top:16px">Fotos do produto <span class="meta" style="font-weight:400" id="limiteFotosTexto">(até 10)</span></h2>
         <p class="sub">A primeira foto é a principal. Toque na estrela para trocar a principal.</p>
         <div class="linha">
           <button class="btn sec" id="btnFotoCamera">Tirar foto</button>
@@ -204,7 +220,7 @@
     <!-- PLANOS -->
     <div id="aba-planos" class="painel escondido">
       <h2>Planos</h2>
-      <p class="sub">Escolha um plano para manter sua conta ativa. O pagamento é feito pelo link configurado pelo administrador.</p>
+      <p class="sub">O plano Grátis é para sempre, sem vencimento. Planos pagos têm limites maiores e só são ativados pelo dono do app após a confirmação do pagamento — tocar em “Contratar” não ativa o plano sozinho.</p>
       <div id="meuPlano"></div>
       <div class="grid2" id="listaPlanos"></div>
     </div>
@@ -268,7 +284,7 @@
         <label for="cSenha">Senha inicial</label>
         <input id="cSenha" type="password" placeholder="Senha inicial">
         <label for="cPlano">Plano</label>
-        <select id="cPlano"><option value="mensal">Mensal — R$ 29,90</option><option value="trimestral">Trimestral — R$ 79,90</option><option value="anual">Anual — R$ 289,90</option></select>
+        <select id="cPlano"><option value="gratis" selected>Grátis — R$ 0 (sem vencimento)</option><option value="mensal">Mensal — R$ 29,90</option><option value="trimestral">Trimestral — R$ 79,90</option><option value="anual">Anual — R$ 289,90</option></select>
         <button class="btn" id="btnCadastrarCliente">Cadastrar cliente</button>
         <div id="msgCliente"></div>
       </div>
