@@ -193,6 +193,7 @@ function mostrarAba(nome) {
   const painel = $('aba-' + nome);
   if (painel) painel.classList.remove('escondido');
   if (nome === 'relatorio') renderizarRelatorio();
+  if (nome === 'precificacao' || nome === 'ajustes') carregarAjustesNaTela();
   if (nome === 'planos') renderizarPlanos();
   if (nome === 'clientes') renderizarClientes();
   if (nome === 'nfe') { const u = usuarioAtual(); const el = $('resultadoNfe'); if (u && el) { el.innerHTML = botoesNfeHTML(u); ligarBotoesNfe(el); } }
@@ -384,7 +385,7 @@ function abrirFormProduto(id) {
   const p = id ? u.produtos.find(x => x.id === id) : null;
   $('tituloProduto').textContent = p ? 'Editar produto' : 'Novo produto';
   $('pNome').value = p ? p.nome : '';
-  $('pTipo').value = p ? p.tipo : '3d';
+  $('pTipo').value = p ? p.tipo : '3d'; $('campos3d').style.display = $('pTipo').value === '3d' ? '' : 'none';
   $('pFilamento').value = p ? p.filamento : 'PLA';
   $('pPeso').value = p ? p.peso : '';
   $('pTempo').value = p ? p.tempo : '';
@@ -1073,7 +1074,7 @@ function salvarAjustes() {
   a.embalagem = parseFloat($('ajEmbalagem').value) || 0;
   a.canais = $('ajCanais').value.split('\n').map(s => s.trim()).filter(Boolean);
   u.servidor = $('selServidor').value;
-  salvarDB(); mostrarMsg($('msgAjustes'), 'Ajustes salvos.', 'ok');
+  salvarDB(); mostrarMsg($('msgAjustes'), 'Ajustes salvos.', 'ok'); const mp=$('msgPrecos3d'); if(mp) mostrarMsg(mp,'Preços base salvos.','ok');
 }
 
 /* ---------- servidor e migração de dados ---------- */
@@ -1339,7 +1340,7 @@ function ligarEventos() {
   $('btnSalvarCalc').onclick = salvarCalculoComoProduto;
   $('btnGerarRelatorio').onclick = gerarRelatorio;
   $('btnRegistrarVenda').onclick = registrarVenda;
-  $('btnSalvarAjustes').onclick = salvarAjustes;
+  $('btnSalvarAjustes').onclick = salvarAjustes; const b3=$('btnSalvarPrecos3d'); if(b3) b3.onclick = salvarAjustes;
   $('btnSalvarPagamento').onclick = () => { db.linkPagamento = $('ajLinkPagamento').value.trim(); salvarDB(); alert('Link de pagamento salvo.'); };
   $('btnExportarBackup').onclick = exportarBackup;
   $('btnImportarBackup').onclick = () => $('inputBackup').click();

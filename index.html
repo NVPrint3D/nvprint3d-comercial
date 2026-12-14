@@ -74,7 +74,7 @@
   <section id="telaApp" class="escondido">
     <nav class="abas" id="abas">
       <button data-aba="catalogo" class="ativa">Catálogo</button>
-      <button data-aba="precificacao">Precificação</button>
+      <button data-aba="precificacao">Cálculos 3D</button>
       <button data-aba="relatorio">Relatório</button>
       <button data-aba="planos">Planos</button>
       <button data-aba="ajustes">Ajustes</button>
@@ -106,8 +106,8 @@
         <input id="pNome" placeholder="Ex.: Dragão articulado">
         <label for="pTipo">Tipo do produto</label>
         <select id="pTipo">
-          <option value="3d">Impressão 3D</option>
-          <option value="outro">Outros produtos</option>
+          <option value="3d">Peça de impressão 3D</option>
+          <option value="outro">Outro produto (caneta, caderno, roupa…)</option>
         </select>
         <div id="campos3d">
           <div class="grid2">
@@ -184,8 +184,24 @@
 
     <!-- PRECIFICAÇÃO -->
     <div id="aba-precificacao" class="painel escondido">
-      <h2>Precificação</h2>
+      <h2>Cálculos 3D — precificação da impressão</h2>
       <div class="card">
+        <h2>Seus preços base</h2>
+        <p class="sub">Tudo da impressão 3D num lugar só: preço do filamento por kg, máquina por hora e a calculadora da peça.</p>
+        <div class="grid2">
+          <div><label for="ajPla">PLA (R$/kg)</label><input id="ajPla" type="number" min="0" step="1"></div>
+          <div><label for="ajPetg">PETG (R$/kg)</label><input id="ajPetg" type="number" min="0" step="1"></div>
+          <div><label for="ajMaquina">Máquina (R$/hora)</label><input id="ajMaquina" type="number" min="0" step="0.5"></div>
+          <div><label for="ajMontagem">Montagem (R$)</label><input id="ajMontagem" type="number" min="0" step="0.5"></div>
+          <div><label for="ajMargem">Margem (ex.: 1,5)</label><input id="ajMargem" type="number" min="1" step="0.1"></div>
+          <div><label for="ajPerda">Perda (%)</label><input id="ajPerda" type="number" min="0" step="1"></div>
+          <div><label for="ajEmbalagem">Embalagem (R$)</label><input id="ajEmbalagem" type="number" min="0" step="0.1"></div>
+        </div>
+        <button class="btn sec" id="btnSalvarPrecos3d">Salvar preços base</button>
+        <div id="msgPrecos3d"></div>
+      </div>
+      <div class="card">
+        <h2>Calculadora da peça</h2>
         <div class="grid2">
           <div><label for="calcFilamento">Filamento</label>
             <select id="calcFilamento"><option value="PLA">PLA</option><option value="PETG">PETG</option></select></div>
@@ -200,7 +216,7 @@
           <button class="btn teal escondido" id="btnSalvarCalc">Salvar como produto</button>
           <button class="btn sec" id="btnImportarNfe">Importar nota fiscal (XML)</button>
         </div>
-        <p class="sub" style="margin-top:10px">Metodologia: material + máquina/hora + montagem, com perda de 15% e embalagem, margem de 1,5x e arredondamento para R$ 5,00. Valores editáveis em Ajustes.</p>
+        <p class="sub" style="margin-top:10px">Metodologia: material + máquina/hora + montagem, com perda de 15% e embalagem, margem de 1,5x e arredondamento para R$ 5,00. Preços base editáveis aqui em cima, nesta mesma aba.</p>
       </div>
     </div>
 
@@ -247,16 +263,7 @@
     <div id="aba-ajustes" class="painel escondido">
       <h2>Ajustes</h2>
       <div class="card">
-        <h2>Precificação</h2>
-        <div class="grid2">
-          <div><label for="ajPla">PLA (R$/kg)</label><input id="ajPla" type="number" min="0" step="1"></div>
-          <div><label for="ajPetg">PETG (R$/kg)</label><input id="ajPetg" type="number" min="0" step="1"></div>
-          <div><label for="ajMaquina">Máquina (R$/hora)</label><input id="ajMaquina" type="number" min="0" step="0.5"></div>
-          <div><label for="ajMontagem">Montagem (R$)</label><input id="ajMontagem" type="number" min="0" step="0.5"></div>
-          <div><label for="ajMargem">Margem (ex.: 1,5)</label><input id="ajMargem" type="number" min="1" step="0.1"></div>
-          <div><label for="ajPerda">Perda (%)</label><input id="ajPerda" type="number" min="0" step="1"></div>
-          <div><label for="ajEmbalagem">Embalagem (R$)</label><input id="ajEmbalagem" type="number" min="0" step="0.1"></div>
-        </div>
+        <h2>Canais de venda</h2>
         <label for="ajCanais">Canais / Feiras (um por linha)</label>
         <textarea id="ajCanais" rows="4" placeholder="Feira da Lua&#10;Hidrolândia&#10;Abadia&#10;Encomenda"></textarea>
         <button class="btn" id="btnSalvarAjustes">Salvar ajustes</button>
