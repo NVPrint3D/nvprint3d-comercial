@@ -201,18 +201,94 @@ function mostrarAba(nome) {
 /* ---------- catálogo ---------- */
 let produtoEditandoId = null;
 let fotosTemporarias = [];
+/* Categoria automática pelo nome (qualquer tipo de produto, não só 3D).
+   Usuário pode trocar no cadastro; filtro usa esta categoria. */
+const REGRAS_CATEGORIA = [
+  ['Impressão 3D', ['FILAMENTO','PLA','PETG','ABS','TPU','IMPRESSORA 3D','BICO EXTRUSOR','MESA PEI','RESINA 3D']],
+  ['Papelaria', ['CANETA','LAPIS','LAPISEIRA','CADERNO','BORRACHA','APONTADOR','REGUA','COLA','TESOURA','PAPEL','ETIQUETA','ESPIRAL','FICHARIO','MOCHILA','ESTOJO','MARCADOR','PINCEL','TINTA GUACHE','MASSA DE MODELAR','GIZ','CORRETIVO','GRAMPEADOR','CLIPS','PASTA','ENVELOPE','CARTOLINA','EVA','FITA ADESIVA','DUREX','QUADRO BRANCO','AGENDA','BLOCO DE NOTAS','POST-IT']],
+  ['Calçados', ['CHINELO','TENIS','SAPATO','SANDALIA','BOTA','SAPATILHA','CROCS','PAPETE','MOCASSIM']],
+  ['Vestuário', ['BLUSA','CAMISETA','CAMISA','CALCA','VESTIDO','SAIA','SHORT','BERMUDA','JAQUETA','CASACO','MEIA','CUECA','CALCINHA','PIJAMA','BONE','CHAPEU','LUVA','CACHECOL','MOLETOM','REGATA','TOP','BIQUINI','SUNGA']],
+  ['Brinquedos', ['BRINQUEDO','BONECA','BONECO','CARRINHO','PELUCIA','QUEBRA-CABECA','QUEBRA CABECA','LEGO','BOLA','PIAO','IOIO','SLIME','SQUISHY','FIDGET','POP IT','ARTICULADO']],
+  ['Beleza e cuidados', ['SHAMPOO','CONDICIONADOR','SABONETE','PERFUME','BATOM','ESMALTE','CREME','PROTETOR SOLAR','DESODORANTE','ESCOVA DE DENTE','PASTA DE DENTE','MAQUIAGEM','BASE FACIAL','MASCARA CAPILAR']],
+  ['Casa e cozinha', ['PANELA','PRATO','COPO','CANECA','GARRAFA','TALHER','FACA','COLHER','GARFO','TOALHA','LENCOL','TRAVESSEIRO','ALMOFADA','VELA','LUMINARIA','ABAJUR','ORGANIZADOR','POTE','TIGELA','ASSADEIRA','FRIGIDEIRA']],
+  ['Eletrônicos', ['FONE','CARREGADOR','CABO USB','MOUSE','TECLADO','CELULAR','SMARTWATCH','RELOGIO DIGITAL','CAIXA DE SOM','POWER BANK','PENDRIVE','CARTAO DE MEMORIA','LAMPADA LED','FITA LED']],
+  ['Alimentos', ['CHOCOLATE','BALA','BISCOITO','BOLACHA','CAFE','ACUCAR','ARROZ','FEIJAO','MACARRAO','REFRIGERANTE','SUCO','BOMBOM','PIRULITO']],
+  ['Ferramentas', ['CHAVE DE FENDA','CHAVE PHILLIPS','ALICATE','MARTELO','FURADEIRA','PARAFUSO','PREGO','TRENA','NIVEL','SERROTE','LIXA']],
+  ['Religiosos', ['JESUS','NOSSA SENHORA','CRUZ','CRUCIFIXO','TERCO','SANTO','SANTA','ANJO','BIBLIA','PRESÉPIO','PRESEPIO']],
+  ['Decoração', ['QUADRO','VASO','PORTA-RETRATO','ENFEITE','ESTATUA','ESCULTURA','PLACA DECORATIVA','RELOGIO DE PAREDE']],
+];
+function detectarCategoria(nome) {
+  const n = ' ' + (nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase() + ' ';
+  for (const [categoria, palavras] of REGRAS_CATEGORIA)
+    if (palavras.some(w => n.includes(w))) return categoria;
+  return 'Outros';
+}
+let filtroTipoCatalogo = 'todos'; // todos | 3d | outro
+let filtroCategoriaCatalogo = '';
+const produtosSelecionados = new Set();
+function excluirSelecionados() {
+  const u = usuarioAtual(); if (!u) return;
+  const marcados = u.produtos.filter(p => produtosSelecionados.has(p.id));
+  if (!marcados.length) return alert('Nenhum produto marcado. Marque a caixinha dos produtos que quer excluir.');
+  const nomes = marcados.slice(0, 5).map(p => '• ' + p.nome).join('\n');
+  if (!confirm('Excluir ' + marcados.length + ' produto(s) marcados?\n' + nomes + (marcados.length > 5 ? '\n• …e mais ' + (marcados.length - 5) : '') + '\n\nIsso não apaga vendas já registradas.')) return;
+  const ids = new Set(marcados.map(p => p.id));
+  u.produtos = u.produtos.filter(p => !ids.has(p.id));
+  produtosSelecionados.clear();
+  salvarDB(); renderizarCatalogo();
+}
 function fotoPrincipal(p) { return (p.fotos && p.fotos[0]) || ''; }
 function renderizarCatalogo() {
   const u = usuarioAtual(); if (!u) return;
+  // Categoria automática p/ produtos antigos/importados sem categoria
+  let preencheu = false;
+  u.produtos.forEach(p => { if (!p.categoria) { p.categoria = detectarCategoria(p.nome); preencheu = true; } });
+  if (preencheu) salvarDB();
   const termo = ($('buscaTexto').value || '').toLowerCase();
-  const lista = u.produtos.filter(p => !termo || (p.nome + ' ' + p.categoria + ' ' + (p.descricao || '')).toLowerCase().includes(termo));
+  const categorias = [...new Set(u.produtos.map(p => p.categoria).filter(Boolean))].sort();
+  const qtd3d = u.produtos.filter(p => p.tipo === '3d').length;
+  const qtdOutros = u.produtos.length - qtd3d;
+  const barra = $('filtroCatalogo');
+  if (barra) {
+    barra.innerHTML = `
+      <div class="linha" style="flex-wrap:wrap;gap:6px;margin:10px 0">
+        <button class="btn ${filtroTipoCatalogo==='todos'?'':'sec'} peq" data-filtro-tipo="todos">Todos (${u.produtos.length})</button>
+        <button class="btn ${filtroTipoCatalogo==='3d'?'':'sec'} peq" data-filtro-tipo="3d">Impressão 3D (${qtd3d})</button>
+        <button class="btn ${filtroTipoCatalogo==='outro'?'':'sec'} peq" data-filtro-tipo="outro">Outros produtos (${qtdOutros})</button>
+        <select id="filtroCategoria" style="width:auto">
+          <option value="">Todas as categorias</option>
+          ${categorias.map(c=>`<option value="${esc(c)}" ${c===filtroCategoriaCatalogo?'selected':''}>${esc(c)} (${u.produtos.filter(p=>p.categoria===c).length})</option>`).join('')}
+        </select>
+      </div>
+      <div class="linha" style="flex-wrap:wrap;gap:6px;align-items:center">
+        <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="selecionarTodosProdutos"> Selecionar tudo (da lista filtrada)</label>
+        <button class="btn peq perigo" id="btnExcluirSelecionados">Excluir marcados (<span id="qtdSelecionados">${produtosSelecionados.size}</span>)</button>
+      </div>`;
+    barra.querySelectorAll('[data-filtro-tipo]').forEach(b => b.onclick = () => { filtroTipoCatalogo = b.dataset.filtroTipo; renderizarCatalogo(); });
+    const selCat = $('filtroCategoria'); if (selCat) selCat.onchange = () => { filtroCategoriaCatalogo = selCat.value; renderizarCatalogo(); };
+    const btnExc = $('btnExcluirSelecionados'); if (btnExc) btnExc.onclick = excluirSelecionados;
+  }
+  const lista = u.produtos.filter(p =>
+    (filtroTipoCatalogo === 'todos' || (filtroTipoCatalogo === '3d' ? p.tipo === '3d' : p.tipo !== '3d')) &&
+    (!filtroCategoriaCatalogo || p.categoria === filtroCategoriaCatalogo) &&
+    (!termo || (p.nome + ' ' + p.categoria + ' ' + (p.descricao || '')).toLowerCase().includes(termo)));
+  const chkTodos = $('selecionarTodosProdutos');
+  if (chkTodos) {
+    chkTodos.checked = lista.length > 0 && lista.every(p => produtosSelecionados.has(p.id));
+    chkTodos.onchange = () => {
+      if (chkTodos.checked) lista.forEach(p => produtosSelecionados.add(p.id));
+      else lista.forEach(p => produtosSelecionados.delete(p.id));
+      renderizarCatalogo();
+    };
+  }
   const el = $('listaProdutos');
-  if (!lista.length) { el.innerHTML = '<p class="sub">Nenhum produto cadastrado ainda. Toque em “+ Novo produto”.</p>'; return; }
+  if (!lista.length) { el.innerHTML = '<p class="sub">Nenhum produto neste filtro. Toque em “+ Novo produto” ou troque o filtro acima.</p>'; return; }
   el.innerHTML = lista.map(p => `
     <div class="produto">
+      <input type="checkbox" data-selecionar="${p.id}" ${produtosSelecionados.has(p.id)?'checked':''} style="width:22px;height:22px;align-self:center" title="Marcar produto">
       ${fotoPrincipal(p) ? `<img src="${fotoPrincipal(p)}" alt="">` : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>'}
       <div class="info">
-        <strong>${esc(p.nome)}</strong> ${p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
+        <strong>${esc(p.nome)}</strong> ${p.fotos && p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
         <div class="preco">${BRL(p.preco)}</div>
         <div class="meta">${esc(p.categoria || '')} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${p.estoque <= 2 ? 'estoque-baixo' : ''}">${p.estoque}</span></div>
       </div>
@@ -222,11 +298,18 @@ function renderizarCatalogo() {
         <button class="btn peq perigo" data-excluir="${p.id}">Excluir</button>
       </div>
     </div>`).join('');
+  el.querySelectorAll('[data-selecionar]').forEach(c => c.onchange = () => {
+    if (c.checked) produtosSelecionados.add(c.dataset.selecionar); else produtosSelecionados.delete(c.dataset.selecionar);
+    const q = $('qtdSelecionados'); if (q) q.textContent = produtosSelecionados.size;
+    const ct = $('selecionarTodosProdutos'); if (ct) ct.checked = lista.every(p => produtosSelecionados.has(p.id));
+  });
   el.querySelectorAll('[data-vender]').forEach(b => b.onclick = () => venderRapido(b.dataset.vender));
   el.querySelectorAll('[data-editar]').forEach(b => b.onclick = () => abrirFormProduto(b.dataset.editar));
   el.querySelectorAll('[data-excluir]').forEach(b => b.onclick = () => {
     if (!confirm('Excluir este produto?')) return;
-    u.produtos = u.produtos.filter(p => p.id !== b.dataset.excluir); salvarDB(); renderizarCatalogo();
+    u.produtos = u.produtos.filter(p => p.id !== b.dataset.excluir);
+    produtosSelecionados.delete(b.dataset.excluir);
+    salvarDB(); renderizarCatalogo();
   });
 }
 function venderRapido(id) {
@@ -290,7 +373,7 @@ function salvarProduto() {
   const dados = {
     nome, tipo: $('pTipo').value, filamento: $('pFilamento').value,
     peso: parseFloat($('pPeso').value) || 0, tempo: parseFloat($('pTempo').value) || 0,
-    codigo: $('pCodigo').value.trim(), categoria: $('pCategoria').value.trim(),
+    codigo: $('pCodigo').value.trim(), categoria: $('pCategoria').value.trim() || detectarCategoria(nome),
     preco, estoque: parseInt($('pEstoque').value) || 0, fornecedor: $('pFornecedor').value.trim(),
     descricao: $('pDescricao').value.trim(), fotos: [...fotosTemporarias]
   };
@@ -641,8 +724,8 @@ async function importarNfe(arquivos) {
        <input id="margemNfe" type="number" min="0" step="1" value="${margemRevenda(u)}" style="width:90px"> <span>% (ex.: 40)</span>
        <button class="btn sec" id="btnRecalcularPrecosNfe">Recalcular preços sugeridos</button></p>
      <p><button class="btn" id="btnImportarTodosNfe">Importar todos (${itens.length}) somando estoque dos repetidos</button></p>
-     <table><tr><th>Produto</th><th>Código</th><th>Qtd</th><th>Custo unit.</th><th>Preço venda (editável)</th><th></th></tr>
-     ${itens.map((it,i)=>`<tr><td>${esc(it.nome)}</td><td>${esc(it.codigo)}</td><td>${it.qtd}</td><td>${BRL(it.custo)}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" data-custo="${it.custo}" value="${precoSugerido(it.custo, margemRevenda(u)).toFixed(2)}" style="width:110px"></td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`).join('')}</table>` +
+     <table><tr><th>Produto</th><th>Categoria</th><th>Código</th><th>Qtd</th><th>Custo unit.</th><th>Preço venda (editável)</th><th></th></tr>
+     ${itens.map((it,i)=>`<tr><td>${esc(it.nome)}</td><td>${esc(detectarCategoria(it.nome))}</td><td>${esc(it.codigo)}</td><td>${it.qtd}</td><td>${BRL(it.custo)}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" data-custo="${it.custo}" value="${precoSugerido(it.custo, margemRevenda(u)).toFixed(2)}" style="width:110px"></td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`).join('')}</table>` +
     botoesNfeHTML(u);
   ligarBotoesNfe(el);
   const br = $('btnRecalcularPrecosNfe');
@@ -667,9 +750,9 @@ async function importarNfe(arquivos) {
       const precoManual = campoPreco ? parseFloat(campoPreco.value) : NaN;
       const precoVenda = isFinite(precoManual) && precoManual >= 0 ? precoManual : precoSugerido(it.custo, margemRevenda(u));
       const ex = u.produtos.find(x => x.codigo && x.codigo === it.codigo);
-      if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); ex.estoque += qtd; ex.custo = it.custo; if (!ex.preco) ex.preco = precoVenda; somados++; continue; }
+      if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); ex.estoque += qtd; ex.custo = it.custo; if (!ex.preco) ex.preco = precoVenda; if (!ex.categoria) ex.categoria = detectarCategoria(it.nome); somados++; continue; }
       if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
-      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', estoque: qtd, custo: it.custo, preco: precoVenda, fornecedor: it.fornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + BRL(it.custo) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
+      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: qtd, custo: it.custo, preco: precoVenda, fornecedor: it.fornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + BRL(it.custo) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
       u.produtos.push(novo); movimentos.push({ produtoId: novo.id, qtd, criado: true }); novos++;
     }
     const registro = notasValidas.map(n => ({ chave: n.chave, numero: n.numero, fornecedor: n.fornecedor, total: n.total, em: new Date().toISOString() }));
@@ -682,7 +765,7 @@ async function importarNfe(arquivos) {
   };
   el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
     const it = itens[+b.dataset.nfe]; abrirFormProduto(null);
-    $('pNome').value = it.nome; $('pCodigo').value = it.codigo; $('pFornecedor').value = it.fornecedor;
+    $('pNome').value = it.nome; $('pCategoria').value = detectarCategoria(it.nome); $('pCodigo').value = it.codigo; $('pFornecedor').value = it.fornecedor;
     $('pTipo').value = 'outro'; $('pEstoque').value = Math.round(it.qtd); const cp = $('precoNfe-' + b.dataset.nfe); $('pPreco').value = cp ? cp.value : precoSugerido(it.custo, margemRevenda(u));
     $('pDescricao').value = 'Custo NF-e ' + BRL(it.custo) + ' · cód. fornecedor ' + it.codigoFornecedor;
     alert('Item pré-preenchido com preço sugerido. Confira e salve.');

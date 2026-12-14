@@ -83,7 +83,7 @@
 
     <!-- CATÁLOGO -->
     <div id="aba-catalogo" class="painel">
-      <h2>Catálogo</h2>
+      <h2>Catálogo — Impressão 3D e outros produtos</h2>
       <div class="linha">
         <input id="buscaTexto" type="search" placeholder="Buscar produto..." style="flex:1;min-width:160px">
         <button class="btn sec" id="btnBuscarFoto">Buscar por foto</button>
@@ -93,6 +93,7 @@
       </div>
       <input type="file" id="inputBuscarFoto" accept="image/*" capture="environment" class="escondido">
       <input type="file" id="inputIdentificarFoto" accept="image/*" capture="environment" class="escondido">
+      <div id="filtroCatalogo"></div>
       <div id="resultadoFoto"></div>
       <div id="listaProdutos" style="margin-top:14px"></div>
     </div>
@@ -118,7 +119,7 @@
           </div>
         </div>
         <label for="pCategoria">Categoria</label>
-        <input id="pCategoria" placeholder="Ex.: Brinquedos">
+        <input id="pCategoria" placeholder="Automática pelo nome — ex.: Papelaria, Vestuário, Calçados">
         <label for="pPreco">Preço de venda (R$)</label>
         <input id="pPreco" type="number" min="0" step="0.01" placeholder="70,00">
         <label for="pEstoque">Estoque</label>
