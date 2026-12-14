@@ -224,7 +224,7 @@
         <p class="sub">Envie um ou vários XML de NF-e. O app lê os itens (nome, código de barras, quantidade e custo) para ajudar no cadastro e na precificação. <strong>Cada nota entra uma única vez:</strong> se a mesma NF-e for selecionada de novo, o app bloqueia e não soma o estoque outra vez. <strong>O que é importado:</strong> nome, código de barras, quantidade (estoque), custo unitário e fornecedor de cada item; o preço de venda nasce sugerido pela porcentagem sobre o custo (editável em massa ou por produto) e dá para buscar imagens na internet por código de barras/nome.</p>
         <input type="file" id="inputNfe" accept=".xml,text/xml" multiple>
         <div id="resultadoNfe" style="margin-top:12px"></div>
-        <button class="btn sec" id="btnVoltarNfe">Voltar ao catálogo</button>
+        <button class="btn sec" id="btnVoltarNfe">Voltar aos ajustes</button>
       </div>
     </div>
 
@@ -260,7 +260,6 @@
         <div id="resultadoCalc" style="margin-top:14px"></div>
         <div class="linha">
           <button class="btn teal escondido" id="btnSalvarCalc">Salvar como produto</button>
-          <button class="btn sec" id="btnImportarNfe">Importar nota fiscal (XML)</button>
         </div>
         <p class="sub" style="margin-top:10px">Metodologia: material + máquina/hora + montagem, com perda de 15% e embalagem, margem de 1,5x e arredondamento para R$ 5,00. Preços base editáveis aqui em cima, nesta mesma aba.</p>
       </div>
@@ -314,6 +313,12 @@
         <textarea id="ajCanais" rows="4" placeholder="Feira da Lua&#10;Hidrolândia&#10;Abadia&#10;Encomenda"></textarea>
         <button class="btn" id="btnSalvarAjustes">Salvar ajustes</button>
         <div id="msgAjustes"></div>
+      </div>
+
+      <div class="card">
+        <h2>Importar nota fiscal (XML)</h2>
+        <p class="sub">Importe o XML da NF-e do fornecedor: os itens entram no catálogo com nome, código de barras, quantidade e custo. Cada nota entra uma única vez.</p>
+        <button class="btn" id="btnImportarNfe">Importar nota fiscal (XML)</button>
       </div>
 
       <div class="card">

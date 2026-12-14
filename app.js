@@ -1558,7 +1558,7 @@ function ligarEventos() {
   $('btnBuscarCodigo').onclick = () => buscarCodigo($('codigoManual').value);
   $('btnVoltarCodigo').onclick = () => { pararCamera(); mostrarAba('catalogo'); };
   $('btnImportarNfe').onclick = () => mostrarAba('nfe');
-  $('btnVoltarNfe').onclick = () => mostrarAba('precificacao');
+  $('btnVoltarNfe').onclick = () => mostrarAba('ajustes');
   $('inputNfe').onchange = e => { if (e.target.files.length) importarNfe(e.target.files); };
   $('btnCalcular').onclick = mostrarCalculo;
   $('btnSalvarCalc').onclick = salvarCalculoComoProduto;
