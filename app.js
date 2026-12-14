@@ -50,7 +50,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
   };
 }
 function novoProduto(d) {
-  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
+  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 2, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
 }
 
 /* ---------- autenticação ---------- */
@@ -271,6 +271,11 @@ function excluirSelecionados() {
   salvarDB(); renderizarCatalogo();
 }
 function fotoPrincipal(p) { return (p.fotos && p.fotos[0]) || ''; }
+/* Estoque mínimo (padrão dos gerenciadores: Bling/Conta Azul/Kyte avisam
+   antes de faltar). Produto antigo sem o campo usa 2 como mínimo. */
+function estoqueMinimoDe(p) { return p.estoqueMinimo != null ? Math.max(0, parseInt(p.estoqueMinimo) || 0) : 2; }
+function precisaRepor(p) { return (p.estoque || 0) <= estoqueMinimoDe(p); }
+let filtroReporCatalogo = false;
 /* Conversão automática dos pacotes importados ANTES da função existir
    (foto do Marco: caixa c/12 com estoque 1 e preço da caixa R$ 53,87).
    Roda ao abrir o catálogo, uma única vez por produto: estoque vira
@@ -318,6 +323,7 @@ function renderizarCatalogo() {
         <button class="btn ${filtroTipoCatalogo==='todos'?'':'sec'} peq" data-filtro-tipo="todos">Todos (${u.produtos.length})</button>
         <button class="btn ${filtroTipoCatalogo==='3d'?'':'sec'} peq" data-filtro-tipo="3d">Impressão 3D (${qtd3d})</button>
         <button class="btn ${filtroTipoCatalogo==='outro'?'':'sec'} peq" data-filtro-tipo="outro">Outros produtos (${qtdOutros})</button>
+        <button class="btn ${filtroReporCatalogo?'perigo':'sec'} peq" id="btnFiltroRepor">⚠ Repor (${u.produtos.filter(precisaRepor).length})</button>
         <select id="filtroCategoria" style="width:auto">
           <option value="">Todas as categorias</option>
           ${categorias.map(c=>`<option value="${esc(c)}" ${c===filtroCategoriaCatalogo?'selected':''}>${esc(c)} (${u.produtos.filter(p=>p.categoria===c).length})</option>`).join('')}
@@ -339,6 +345,7 @@ function renderizarCatalogo() {
         <span class="meta">Marque 1, alguns ou Selecionar tudo. Ex.: 10, 20, 40, 50.</span>
       </div>`;
     barra.querySelectorAll('[data-filtro-tipo]').forEach(b => b.onclick = () => { filtroTipoCatalogo = b.dataset.filtroTipo; renderizarCatalogo(); });
+    const btnRepor = $('btnFiltroRepor'); if (btnRepor) btnRepor.onclick = () => { filtroReporCatalogo = !filtroReporCatalogo; renderizarCatalogo(); };
     const selCat = $('filtroCategoria'); if (selCat) selCat.onchange = () => { filtroCategoriaCatalogo = selCat.value; renderizarCatalogo(); };
     const btnExc = $('btnExcluirSelecionados'); if (btnExc) btnExc.onclick = excluirSelecionados;
     const inpPct = $('precoMarcadosPct'); if (inpPct) inpPct.oninput = () => { precoMarcadosPct = inpPct.value; };
@@ -346,6 +353,7 @@ function renderizarCatalogo() {
     const btnPreco = $('btnPrecoSelecionados'); if (btnPreco) btnPreco.onclick = aplicarPrecoSelecionados;
   }
   const lista = u.produtos.filter(p =>
+    (!filtroReporCatalogo || precisaRepor(p)) &&
     (filtroTipoCatalogo === 'todos' || (filtroTipoCatalogo === '3d' ? p.tipo === '3d' : p.tipo !== '3d')) &&
     (!filtroCategoriaCatalogo || p.categoria === filtroCategoriaCatalogo) &&
     (!termo || (p.nome + ' ' + p.categoria + ' ' + (p.descricao || '')).toLowerCase().includes(termo)));
@@ -368,7 +376,7 @@ function renderizarCatalogo() {
         <strong>${esc(p.nome)}</strong> ${p.fotos && p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
         <div class="preco">${BRL(p.preco)}${(p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>
         ${(p.unidadesPacote||1)>1?`<div class="meta">Pacote c/${p.unidadesPacote}: ${p.precoPacote?BRL(p.precoPacote):'—'} · custo un. ${BRL(p.custo)} · custo pacote ${BRL(p.custoPacote||p.custo*p.unidadesPacote)}</div>`:''}
-        <div class="meta">${esc(p.categoria || '')} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${p.estoque <= 2 ? 'estoque-baixo' : ''}">${p.estoque}${(p.unidadesPacote||1)>1?' un. (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
+        <div class="meta">${esc(p.categoria || '')} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${p.estoque}${precisaRepor(p) ? ' ⚠ repor (mín. ' + estoqueMinimoDe(p) + ')' : ''}${(p.unidadesPacote||1)>1?' un. (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
       </div>
       <div class="linha">
         <button class="btn peq" data-vender="${p.id}">🛒 Vender</button>
@@ -524,8 +532,10 @@ function renderizarVendas() {
   const desconto = Math.min(subtotal, Math.max(0, parseFloat(String(($('carrinhoDesconto') || {}).value || '').replace(',', '.')) || 0));
   const qtdItens = carrinho.reduce((s, i) => s + i.qtd, 0);
   const resumo = $('resumoCarrinho');
+  const recebido = parseFloat(String(($('carrinhoRecebido') || {}).value || '').replace(',', '.')) || 0;
+  const totalVenda = subtotal - desconto;
   if (resumo) resumo.innerHTML = carrinho.length
-    ? `<p>Subtotal (${qtdItens} item(ns)): <strong>${BRL(subtotal)}</strong>${desconto ? ' · Desconto: <strong>− ' + BRL(desconto) + '</strong>' : ''}</p><p style="font-size:20px">Total da venda: <strong>${BRL(subtotal - desconto)}</strong></p>`
+    ? `<p>Subtotal (${qtdItens} item(ns)): <strong>${BRL(subtotal)}</strong>${desconto ? ' · Desconto: <strong>− ' + BRL(desconto) + '</strong>' : ''}</p><p style="font-size:20px">Total da venda: <strong>${BRL(totalVenda)}</strong></p>${recebido ? (recebido >= totalVenda ? `<p>Troco: <strong>${BRL(recebido - totalVenda)}</strong></p>` : `<p class="estoque-baixo">Falta: <strong>${BRL(totalVenda - recebido)}</strong></p>`) : ''}`
     : '';
 }
 function cpfValido(cpf) {
@@ -579,6 +589,7 @@ function finalizarVendaCarrinho() {
   const desconto = Math.min(subtotal, Math.max(0, parseFloat(String(($('carrinhoDesconto') || {}).value || '').replace(',', '.')) || 0));
   const total = Math.round((subtotal - desconto) * 100) / 100;
   const canal = (($('carrinhoCanal') || {}).value || '').trim() || 'Feira da Lua';
+  const pagamento = (($('carrinhoPagamento') || {}).value || 'Pix').trim() || 'Pix';
   const itens = carrinho.map(item => {
     const p = u.produtos.find(x => x.id === item.produtoId);
     const preco = precoDoItem(p, item);
@@ -589,12 +600,13 @@ function finalizarVendaCarrinho() {
   itens.forEach(it => { const p = u.produtos.find(x => x.id === it.produtoId); p.estoque -= it.quantidade; });
   const qtdItens = itens.reduce((s, i) => s + i.qtdItens, 0);
   u.vendas.push({ id: uid(), nome: 'Carrinho · ' + qtdItens + ' item(ns)', quantidade: itens.reduce((s, i) => s + i.quantidade, 0),
-    precoUnit: qtdItens ? total / qtdItens : total, subtotal, desconto, total, canal, data, itens, cliente });
+    precoUnit: qtdItens ? total / qtdItens : total, subtotal, desconto, total, canal, data, itens, cliente, pagamento, recebido: pagamento !== 'Fiado' });
   u.carrinho = [];
   if ($('carrinhoDesconto')) $('carrinhoDesconto').value = '';
+  if ($('carrinhoRecebido')) $('carrinhoRecebido').value = '';
   ['clienteNome','clienteCpf','clienteTelefone'].forEach(id => { if ($(id)) $(id).value = ''; });
   salvarDB(); renderizarVendas(); renderizarCatalogo();
-  mostrarMsg($('msgFinalizarVenda'), '✅ Venda finalizada: ' + qtdItens + ' item(ns) — ' + BRL(total) + ' (' + canal + ')' + (cliente && cliente.nome ? ' para ' + cliente.nome : '') + '. Estoque baixado e venda no relatório.', 'ok');
+  mostrarMsg($('msgFinalizarVenda'), '✅ Venda finalizada: ' + qtdItens + ' item(ns) — ' + BRL(total) + ' (' + canal + ')' + (cliente && cliente.nome ? ' para ' + cliente.nome : '') + ' · ' + pagamento + (pagamento === 'Fiado' ? ' (em aberto no relatório)' : '') + '. Estoque baixado e venda no relatório.', 'ok');
 }
 function abrirFormProduto(id) {
   const u = usuarioAtual();
@@ -610,6 +622,7 @@ function abrirFormProduto(id) {
   $('pCategoria').value = p ? p.categoria : '';
   $('pPreco').value = p ? p.preco : '';
   $('pEstoque').value = p ? p.estoque : '';
+  if ($('pEstoqueMinimo')) $('pEstoqueMinimo').value = p ? estoqueMinimoDe(p) : 2;
   if ($('pUnidadesPacote')) $('pUnidadesPacote').value = p ? (p.unidadesPacote || 1) : 1;
   if ($('pPrecoPacote')) $('pPrecoPacote').value = p ? (p.precoPacote || '') : '';
   $('pFornecedor').value = p ? p.fornecedor : '';
@@ -648,7 +661,7 @@ function salvarProduto() {
     nome, tipo: $('pTipo').value, filamento: $('pFilamento').value,
     peso: parseFloat($('pPeso').value) || 0, tempo: parseFloat($('pTempo').value) || 0,
     codigo: $('pCodigo').value.trim(), categoria: $('pCategoria').value.trim() || detectarCategoria(nome),
-    preco, estoque: parseInt($('pEstoque').value) || 0, unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
+    preco, estoque: parseInt($('pEstoque').value) || 0, estoqueMinimo: Math.max(0, parseInt(($('pEstoqueMinimo')||{}).value) || 0), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
     descricao: $('pDescricao').value.trim(), fotos: [...fotosTemporarias], pacoteManual: true, pacoteConvertido: true
   };
   if (produtoEditandoId) {
@@ -1142,15 +1155,28 @@ function renderizarRelatorio() {
   if (!$('relInicio').value) { const d = new Date(); $('relInicio').value = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); $('relFim').value = hojeISO(); }
   if (!$('vendaData').value) $('vendaData').value = hojeISO();
   gerarRelatorio();
+  renderizarPainel(u);
   $('listaVendas').innerHTML = u.vendas.length ? u.vendas.slice().reverse().map(v => `
     <div class="produto"><div class="info"><strong>${esc(v.nome)}</strong> × ${v.quantidade}
       ${Array.isArray(v.itens) ? v.itens.map(it => `<div class="meta">• ${esc(it.nome)} × ${it.qtdItens} — ${BRL(it.total)}</div>`).join('') : ''}
       ${v.desconto ? `<div class="meta">Desconto: − ${BRL(v.desconto)}</div>` : ''}
       ${v.cliente && (v.cliente.nome || v.cliente.cpf || v.cliente.telefone) ? `<div class="meta">Cliente: ${esc(v.cliente.nome || '—')}${v.cliente.cpf ? ' · CPF ' + mascararCpf(v.cliente.cpf) : ''}${v.cliente.telefone ? ' · ' + esc(v.cliente.telefone) : ''}</div>` : ''}
-      <div class="meta">${esc(v.canal)} · ${v.data}</div></div>
+      <div class="meta">${esc(v.canal)} · ${v.data}${v.pagamento ? ' · ' + esc(v.pagamento) : ''}${v.pagamento === 'Fiado' && !v.recebido ? ' · <strong class="estoque-baixo">fiado em aberto</strong>' : ''}</div></div>
       <div class="preco">${BRL(v.total)}</div>
-      <button class="btn sec peq" data-excluir-venda="${v.id}">Excluir</button></div>`).join('')
+      <div class="linha" style="flex-wrap:wrap;gap:4px">
+        ${v.pagamento === 'Fiado' && !v.recebido ? `<button class="btn peq" data-receber-venda="${v.id}">Marcar recebido</button>` : ''}
+        ${v.cliente && v.cliente.telefone ? `<button class="btn sec peq" data-comprovante="${v.id}">Comprovante WhatsApp</button>` : ''}
+        <button class="btn sec peq" data-excluir-venda="${v.id}">Excluir</button>
+      </div></div>`).join('')
     : '<p class="sub">Nenhuma venda registrada.</p>';
+  document.querySelectorAll('[data-receber-venda]').forEach(b => b.onclick = () => {
+    const v = u.vendas.find(x => x.id === b.dataset.receberVenda);
+    if (v && confirm('Marcar o fiado de ' + BRL(v.total) + (v.cliente && v.cliente.nome ? ' de ' + v.cliente.nome : '') + ' como recebido?')) { v.recebido = true; v.recebidoEm = hojeISO(); salvarDB(); renderizarRelatorio(); }
+  });
+  document.querySelectorAll('[data-comprovante]').forEach(b => b.onclick = () => {
+    const v = u.vendas.find(x => x.id === b.dataset.comprovante);
+    if (v) window.open(linkComprovanteWhatsApp(v), '_blank');
+  });
   document.querySelectorAll('[data-excluir-venda]').forEach(b => b.onclick = () => {
     const v = u.vendas.find(x => x.id === b.dataset.excluirVenda);
     if (v) {
@@ -1168,9 +1194,14 @@ function gerarRelatorio() {
   const porCanal = {};
   vendas.forEach(v => { porCanal[v.canal] = (porCanal[v.canal] || 0) + v.total; });
   const max = Math.max(1, ...Object.values(porCanal));
+  const porPagamento = {};
+  vendas.forEach(v => { const k = v.pagamento || 'Sem registro'; porPagamento[k] = (porPagamento[k] || 0) + v.total; });
+  const top = topProdutos(u, vendas, 5);
   $('resultadoRelatorio').innerHTML = `
     <p><strong>Total no período: ${BRL(total)}</strong> · ${vendas.length} venda(s) · Ticket médio: ${BRL(vendas.length ? total / vendas.length : 0)}</p>
-    ${Object.entries(porCanal).map(([c, v]) => `<div>${esc(c)} — ${BRL(v)}</div><div class="barra"><div style="width:${Math.round(v / max * 100)}%"></div></div>`).join('') || '<p class="sub">Sem vendas no período.</p>'}`;
+    ${Object.entries(porCanal).map(([c, v]) => `<div>${esc(c)} — ${BRL(v)}</div><div class="barra"><div style="width:${Math.round(v / max * 100)}%"></div></div>`).join('') || '<p class="sub">Sem vendas no período.</p>'}
+    ${Object.keys(porPagamento).length ? '<h3>Por forma de pagamento</h3>' + Object.entries(porPagamento).sort((a,b)=>b[1]-a[1]).map(([k, v]) => `<div>${esc(k)} — ${BRL(v)}</div>`).join('') : ''}
+    ${top.length ? '<h3>Produtos que mais venderam no período</h3>' + top.map((t, i) => `<div>${i + 1}. ${esc(t.nome)} — ${t.quantidade} un. · ${BRL(t.total)}</div>`).join('') : ''}`;
 }
 function registrarVenda() {
   const u = usuarioAtual();
@@ -1182,9 +1213,103 @@ function registrarVenda() {
   if (erroLimite) return mostrarMsg($('msgVenda'), erroLimite, 'erro');
   const canal = $('vendaCanal').value.trim() || 'Feira da Lua';
   p.estoque -= qtd;
-  u.vendas.push({ id: uid(), produtoId: p.id, nome: p.nome, quantidade: qtd, precoUnit: p.preco, total: p.preco * qtd, canal, data: $('vendaData').value || hojeISO() });
+  const pagamento = (($('vendaPagamento') || {}).value || 'Pix').trim() || 'Pix';
+  u.vendas.push({ id: uid(), produtoId: p.id, nome: p.nome, quantidade: qtd, precoUnit: p.preco, total: p.preco * qtd, canal, data: $('vendaData').value || hojeISO(), pagamento, recebido: pagamento !== 'Fiado' });
   salvarDB(); renderizarRelatorio();
   mostrarMsg($('msgVenda'), 'Venda registrada: ' + p.nome + ' × ' + qtd + ' — ' + BRL(p.preco * qtd) + '.', 'ok');
+}
+
+/* ---------- painel, clientes compradores, CSV, comprovante ----------
+   Inspirado nos gerenciadores BR (Bling/Olist/Conta Azul/Kyte): painel
+   do dia, fiado em aberto, valor do estoque, clientes com histórico e
+   exportação para planilha — sem mensalidade e sem servidor. */
+function resumoPainel(u) {
+  const hoje = hojeISO(), mes = hoje.slice(0, 7);
+  const soma = lista => lista.reduce((s, v) => s + (v.total || 0), 0);
+  const vendasHoje = u.vendas.filter(v => v.data === hoje);
+  const vendasMes = u.vendas.filter(v => (v.data || '').slice(0, 7) === mes);
+  const fiadoAberto = u.vendas.filter(v => v.pagamento === 'Fiado' && !v.recebido);
+  return {
+    hoje: soma(vendasHoje), qtdHoje: vendasHoje.length,
+    mes: soma(vendasMes), qtdMes: vendasMes.length,
+    fiado: soma(fiadoAberto), qtdFiado: fiadoAberto.length,
+    estoqueCusto: u.produtos.reduce((s, p) => s + (p.custo || 0) * (p.estoque || 0), 0),
+    estoqueVenda: u.produtos.reduce((s, p) => s + (p.preco || 0) * (p.estoque || 0), 0),
+    repor: u.produtos.filter(precisaRepor).length,
+    semEstoque: u.produtos.filter(p => (p.estoque || 0) <= 0).length
+  };
+}
+function topProdutos(u, vendas, limite) {
+  const mapa = {};
+  (vendas || u.vendas).forEach(v => {
+    const itens = Array.isArray(v.itens) ? v.itens : [{ nome: v.nome, quantidade: v.quantidade || 0, total: v.total || 0 }];
+    itens.forEach(it => {
+      const k = it.nome || 'Produto';
+      if (!mapa[k]) mapa[k] = { nome: k, quantidade: 0, total: 0 };
+      mapa[k].quantidade += it.quantidade || 0; mapa[k].total += it.total || 0;
+    });
+  });
+  return Object.values(mapa).sort((a, b) => b.total - a.total).slice(0, limite || 5);
+}
+function clientesCompradores(u) {
+  const mapa = {};
+  u.vendas.forEach(v => {
+    const c = v.cliente; if (!c || (!c.nome && !c.telefone)) return;
+    const k = (c.telefone || c.nome || '').toLowerCase();
+    if (!mapa[k]) mapa[k] = { nome: c.nome || '—', telefone: c.telefone || '', compras: 0, total: 0, fiado: 0, ultima: '' };
+    const m = mapa[k];
+    m.compras++; m.total += v.total || 0;
+    if (v.pagamento === 'Fiado' && !v.recebido) m.fiado += v.total || 0;
+    if ((v.data || '') > m.ultima) m.ultima = v.data;
+    if (!m.nome || m.nome === '—') m.nome = c.nome || m.nome;
+    if (!m.telefone) m.telefone = c.telefone || '';
+  });
+  return Object.values(mapa).sort((a, b) => b.total - a.total);
+}
+function renderizarPainel(u) {
+  const el = $('painelResumo'); if (!el) return;
+  const r = resumoPainel(u);
+  const clientes = clientesCompradores(u);
+  el.innerHTML = `
+    <div class="grid2">
+      <div class="card"><strong>Hoje</strong><div class="preco">${BRL(r.hoje)}</div><div class="meta">${r.qtdHoje} venda(s)</div></div>
+      <div class="card"><strong>Este mês</strong><div class="preco">${BRL(r.mes)}</div><div class="meta">${r.qtdMes} venda(s)</div></div>
+      <div class="card"><strong>Fiado em aberto</strong><div class="preco">${BRL(r.fiado)}</div><div class="meta">${r.qtdFiado} venda(s) — marque recebido na lista abaixo</div></div>
+      <div class="card"><strong>Valor do estoque</strong><div class="preco">${BRL(r.estoqueVenda)}</div><div class="meta">a preço de venda · ${BRL(r.estoqueCusto)} a custo</div></div>
+    </div>
+    <p class="${r.repor ? 'estoque-baixo' : 'sub'}">${r.repor ? '⚠ ' + r.repor + ' produto(s) para repor (' + r.semEstoque + ' sem estoque) — veja o botão ⚠ Repor no catálogo.' : 'Estoque ok: nenhum produto no mínimo.'}</p>
+    ${clientes.length ? '<h3>Clientes que compraram</h3>' + clientes.slice(0, 10).map(c => `<div class="produto"><div class="info"><strong>${esc(c.nome)}</strong><div class="meta">${c.telefone ? esc(c.telefone) + ' · ' : ''}${c.compras} compra(s) · total ${BRL(c.total)} · última em ${esc(c.ultima)}${c.fiado ? ' · <strong class="estoque-baixo">fiado ' + BRL(c.fiado) + '</strong>' : ''}</div></div>${c.telefone ? `<button class="btn sec peq" data-whats-cliente="${esc(c.telefone.replace(/\D/g, ''))}">WhatsApp</button>` : ''}</div>`).join('') : ''}`;
+  el.querySelectorAll('[data-whats-cliente]').forEach(b => b.onclick = () => window.open('https://wa.me/55' + b.dataset.whatsCliente, '_blank'));
+}
+function textoComprovante(v) {
+  const linhas = ['Comprovante de venda — ' + (v.data || ''), ''];
+  if (Array.isArray(v.itens)) v.itens.forEach(it => linhas.push('• ' + it.nome + ' × ' + it.qtdItens + ' — ' + BRL(it.total)));
+  else linhas.push('• ' + v.nome + ' × ' + v.quantidade + ' — ' + BRL(v.total));
+  if (v.desconto) linhas.push('Desconto: − ' + BRL(v.desconto));
+  linhas.push('Total: ' + BRL(v.total) + (v.pagamento ? ' (' + v.pagamento + ')' : ''));
+  linhas.push('', 'Obrigado pela compra!');
+  return linhas.join('\n');
+}
+function linkComprovanteWhatsApp(v) {
+  const tel = String((v.cliente && v.cliente.telefone) || '').replace(/\D/g, '');
+  return 'https://wa.me/' + (tel ? '55' + tel : '') + '?text=' + encodeURIComponent(textoComprovante(v));
+}
+function csvCelula(v) { return '"' + String(v ?? '').replace(/"/g, '""') + '"'; }
+function gerarCsvProdutos(u) {
+  const linhas = [['nome','categoria','codigo_barras','estoque','estoque_minimo','custo_un','preco_un','unidades_pacote','preco_pacote','fornecedor'].join(';')];
+  u.produtos.forEach(p => linhas.push([p.nome, p.categoria || '', p.codigo || '', p.estoque || 0, estoqueMinimoDe(p), (p.custo || 0).toFixed(2).replace('.', ','), (p.preco || 0).toFixed(2).replace('.', ','), p.unidadesPacote || 1, (p.precoPacote || 0).toFixed(2).replace('.', ','), p.fornecedor || ''].map(csvCelula).join(';')));
+  return '\uFEFF' + linhas.join('\r\n');
+}
+function gerarCsvVendas(u) {
+  const linhas = [['data','produto','quantidade','total','canal','pagamento','recebido','cliente','telefone'].join(';')];
+  u.vendas.forEach(v => linhas.push([v.data || '', v.nome || '', v.quantidade || 0, (v.total || 0).toFixed(2).replace('.', ','), v.canal || '', v.pagamento || '', v.pagamento === 'Fiado' ? (v.recebido ? 'sim' : 'não') : 'sim', (v.cliente && v.cliente.nome) || '', (v.cliente && v.cliente.telefone) || ''].map(csvCelula).join(';')));
+  return '\uFEFF' + linhas.join('\r\n');
+}
+function baixarTexto(nome, texto, tipo) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([texto], { type: tipo || 'text/csv;charset=utf-8' }));
+  a.download = nome; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 /* ---------- planos ---------- */
@@ -1473,7 +1598,7 @@ async function acaoDrive(opcoes, msgOk) {
 
 /* ---------- painel do dono: clientes ---------- */
 function renderizarClientes() {
-  const el = $('listaClientes');
+  const el = $('listaClientesDono');
   const clientes = db.usuarios.filter(u => u.papel !== 'dono');
   const dono = db.usuarios.find(u => u.id === db.donoId);
   el.innerHTML = (dono ? `<p class="sub">Dono: ${esc(dono.nome)} (${esc(dono.email)})</p>` : '') +
@@ -1578,6 +1703,9 @@ function ligarEventos() {
   if (bLimpar) bLimpar.onclick = () => { const u = usuarioAtual(); if (u && carrinhoDe(u).length && confirm('Limpar o carrinho inteiro?')) { u.carrinho = []; salvarDB(); renderizarVendas(); } };
   const bVoltarCat = $('btnVoltarCatalogoCarrinho'); if (bVoltarCat) bVoltarCat.onclick = () => mostrarAba('catalogo');
   const inpDesconto = $('carrinhoDesconto'); if (inpDesconto) inpDesconto.addEventListener('input', renderizarVendas);
+  const inpRecebido = $('carrinhoRecebido'); if (inpRecebido) inpRecebido.addEventListener('input', renderizarVendas);
+  const bCsvP = $('btnCsvProdutos'); if (bCsvP) bCsvP.onclick = () => { const u = usuarioAtual(); if (u) baixarTexto('produtos-nvprint3d.csv', gerarCsvProdutos(u)); };
+  const bCsvV = $('btnCsvVendas'); if (bCsvV) bCsvV.onclick = () => { const u = usuarioAtual(); if (u) baixarTexto('vendas-nvprint3d.csv', gerarCsvVendas(u)); };
   $('btnSalvarAjustes').onclick = salvarAjustes; const b3=$('btnSalvarPrecos3d'); if(b3) b3.onclick = salvarAjustes;
   $('btnSalvarPagamento').onclick = () => { db.linkPagamento = $('ajLinkPagamento').value.trim(); salvarDB(); alert('Link de pagamento salvo.'); };
   $('btnExportarBackup').onclick = exportarBackup;

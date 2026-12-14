@@ -123,7 +123,11 @@
         <div class="grid2">
           <div><label for="carrinhoCanal">Canal / Feira</label><input id="carrinhoCanal" placeholder="Ex.: Feira da Lua" list="listaCanais"></div>
           <div><label for="carrinhoDesconto">Desconto (R$, opcional)</label><input id="carrinhoDesconto" type="number" min="0" step="0.01" placeholder="0,00"></div>
+          <div><label for="carrinhoPagamento">Forma de pagamento</label>
+            <select id="carrinhoPagamento"><option>Pix</option><option>Dinheiro</option><option>Cartão de débito</option><option>Cartão de crédito</option><option>Fiado</option><option>Outro</option></select></div>
+          <div><label for="carrinhoRecebido">Valor recebido (R$, p/ troco)</label><input id="carrinhoRecebido" type="number" min="0" step="0.01" placeholder="Ex.: 100,00"></div>
         </div>
+        <p class="sub">Fiado fica em aberto no relatório até você marcar como recebido.</p>
         <h2 style="margin-top:14px">Cliente (opcional)</h2>
         <p class="sub">Nome, CPF e telefone ficam só na sua conta/Drive e aparecem no relatório com CPF mascarado. Deixe em branco para venda sem cliente.</p>
         <div class="grid2">
@@ -168,8 +172,12 @@
         <input id="pCategoria" placeholder="Automática pelo nome — ex.: Papelaria, Vestuário, Calçados">
         <label for="pPreco">Preço de venda (R$)</label>
         <input id="pPreco" type="number" min="0" step="0.01" placeholder="70,00">
-        <label for="pEstoque">Estoque (unidades)</label>
-        <input id="pEstoque" type="number" min="0" step="1" placeholder="5">
+        <div class="grid2">
+          <div><label for="pEstoque">Estoque (unidades)</label>
+          <input id="pEstoque" type="number" min="0" step="1" placeholder="5"></div>
+          <div><label for="pEstoqueMinimo">Estoque mínimo (alerta repor)</label>
+          <input id="pEstoqueMinimo" type="number" min="0" step="1" value="2"></div>
+        </div>
         <div class="grid2">
           <div><label for="pUnidadesPacote">Unidades por pacote</label>
             <input id="pUnidadesPacote" type="number" min="1" step="1" value="1" placeholder="Ex.: 12 = caixa c/12"></div>
@@ -268,6 +276,12 @@
     <!-- RELATÓRIO -->
     <div id="aba-relatorio" class="painel escondido">
       <h2>Relatório de vendas</h2>
+      <div class="card"><h2>Painel</h2><div id="painelResumo"></div>
+        <div class="linha" style="margin-top:10px">
+          <button class="btn sec" id="btnCsvProdutos">Exportar produtos (CSV/Excel)</button>
+          <button class="btn sec" id="btnCsvVendas">Exportar vendas (CSV/Excel)</button>
+        </div>
+      </div>
       <div class="card">
         <div class="grid2">
           <div><label for="relInicio">De</label><input id="relInicio" type="date"></div>
@@ -285,6 +299,8 @@
           <div><label for="vendaCanal">Canal / Feira</label><input id="vendaCanal" placeholder="Ex.: Feira da Lua" list="listaCanais"></div>
           <datalist id="listaCanais"></datalist>
         </div>
+        <label for="vendaPagamento">Forma de pagamento</label>
+        <select id="vendaPagamento"><option>Pix</option><option>Dinheiro</option><option>Cartão de débito</option><option>Cartão de crédito</option><option>Fiado</option><option>Outro</option></select>
         <label for="vendaData">Data</label>
         <input id="vendaData" type="date">
         <button class="btn" id="btnRegistrarVenda">Registrar venda</button>
@@ -383,7 +399,7 @@
       </div>
       <div class="card">
         <h2>Clientes cadastrados</h2>
-        <div id="listaClientes"></div>
+        <div id="listaClientesDono"></div>
       </div>
     </div>
   </section>
