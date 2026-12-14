@@ -228,6 +228,34 @@ function detectarCategoria(nome) {
 let filtroTipoCatalogo = 'todos'; // todos | 3d | outro
 let filtroCategoriaCatalogo = '';
 const produtosSelecionados = new Set();
+let precoMarcadosPct = '';
+let precoMarcadosModo = 'aumentar'; // aumentar = % sobre preço atual | margem = % sobre custo
+function aplicarPrecoSelecionados() {
+  const u = usuarioAtual(); if (!u) return;
+  const marcados = u.produtos.filter(p => produtosSelecionados.has(p.id));
+  if (!marcados.length) return alert('Nenhum produto marcado. Marque as caixinhas (ou Selecionar tudo) e depois aplique a %.');
+  const pct = parseFloat(String(precoMarcadosPct).replace(',', '.'));
+  if (!isFinite(pct)) return alert('Digite a porcentagem. Ex.: 10, 20, 40 ou 50.');
+  const exemplos = marcados.slice(0, 3).map(p => {
+    const novo = precoMarcadosModo === 'margem' ? (p.custo || 0) * (1 + pct / 100) : (p.preco || 0) * (1 + pct / 100);
+    return '• ' + p.nome + ': ' + BRL(p.preco) + ' → ' + BRL(Math.round(novo * 100) / 100);
+  }).join('\n');
+  const rotulo = precoMarcadosModo === 'margem' ? ('margem de ' + pct + '% sobre o custo') : ((pct >= 0 ? 'aumento de ' : 'desconto de ') + Math.abs(pct) + '% no preço atual');
+  if (!confirm('Aplicar ' + rotulo + ' em ' + marcados.length + ' produto(s) marcados?\n' + exemplos + (marcados.length > 3 ? '\n• …e mais ' + (marcados.length - 3) : ''))) return;
+  let semCusto = 0;
+  marcados.forEach(p => {
+    if (precoMarcadosModo === 'margem') {
+      if (!(p.custo > 0)) { semCusto++; return; }
+      p.preco = Math.round(p.custo * (1 + pct / 100) * 100) / 100;
+      if ((p.unidadesPacote || 1) > 1) p.precoPacote = Math.round(p.preco * p.unidadesPacote * 100) / 100;
+    } else {
+      p.preco = Math.round((p.preco || 0) * (1 + pct / 100) * 100) / 100;
+      if (p.precoPacote > 0) p.precoPacote = Math.round(p.precoPacote * (1 + pct / 100) * 100) / 100;
+    }
+  });
+  salvarDB(); renderizarCatalogo();
+  alert('Preços atualizados em ' + (marcados.length - semCusto) + ' produto(s).' + (semCusto ? ' ' + semCusto + ' sem custo cadastrado ficaram como estavam (modo margem precisa do custo).' : ''));
+}
 function excluirSelecionados() {
   const u = usuarioAtual(); if (!u) return;
   const marcados = u.produtos.filter(p => produtosSelecionados.has(p.id));
@@ -265,10 +293,24 @@ function renderizarCatalogo() {
       <div class="linha" style="flex-wrap:wrap;gap:6px;align-items:center">
         <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="selecionarTodosProdutos"> Selecionar tudo (da lista filtrada)</label>
         <button class="btn peq perigo" id="btnExcluirSelecionados">Excluir marcados (<span id="qtdSelecionados">${produtosSelecionados.size}</span>)</button>
+      </div>
+      <div class="linha" style="flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px">
+        <strong>Preço dos marcados:</strong>
+        <select id="precoMarcadosModo" style="width:auto">
+          <option value="aumentar" ${precoMarcadosModo==='aumentar'?'selected':''}>Aumentar preço atual</option>
+          <option value="margem" ${precoMarcadosModo==='margem'?'selected':''}>Margem sobre o custo</option>
+        </select>
+        <input id="precoMarcadosPct" type="number" step="any" placeholder="%" value="${esc(precoMarcadosPct)}" style="width:80px">
+        <span>%</span>
+        <button class="btn peq" id="btnPrecoSelecionados">Aplicar % nos marcados</button>
+        <span class="meta">Marque 1, alguns ou Selecionar tudo. Ex.: 10, 20, 40, 50.</span>
       </div>`;
     barra.querySelectorAll('[data-filtro-tipo]').forEach(b => b.onclick = () => { filtroTipoCatalogo = b.dataset.filtroTipo; renderizarCatalogo(); });
     const selCat = $('filtroCategoria'); if (selCat) selCat.onchange = () => { filtroCategoriaCatalogo = selCat.value; renderizarCatalogo(); };
     const btnExc = $('btnExcluirSelecionados'); if (btnExc) btnExc.onclick = excluirSelecionados;
+    const inpPct = $('precoMarcadosPct'); if (inpPct) inpPct.oninput = () => { precoMarcadosPct = inpPct.value; };
+    const selModo = $('precoMarcadosModo'); if (selModo) selModo.onchange = () => { precoMarcadosModo = selModo.value; };
+    const btnPreco = $('btnPrecoSelecionados'); if (btnPreco) btnPreco.onclick = aplicarPrecoSelecionados;
   }
   const lista = u.produtos.filter(p =>
     (filtroTipoCatalogo === 'todos' || (filtroTipoCatalogo === '3d' ? p.tipo === '3d' : p.tipo !== '3d')) &&
