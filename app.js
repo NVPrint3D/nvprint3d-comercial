@@ -46,7 +46,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
     ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'gratis', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
     servidor: 'local', drive: { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false },
     ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
-    produtos: [], vendas: []
+    produtos: [], vendas: [], nfeImportadas: [], ultimaImportacaoNfe: null
   };
 }
 function novoProduto(d) {
@@ -195,6 +195,7 @@ function mostrarAba(nome) {
   if (nome === 'relatorio') renderizarRelatorio();
   if (nome === 'planos') renderizarPlanos();
   if (nome === 'clientes') renderizarClientes();
+  if (nome === 'nfe') { const u = usuarioAtual(); const el = $('resultadoNfe'); if (u && el) { el.innerHTML = botoesNfeHTML(u); ligarBotoesNfe(el); } }
 }
 
 /* ---------- catálogo ---------- */
@@ -462,34 +463,113 @@ function parseNfe(texto) {
     const ean = txt('cEAN'); const codigo = (/^\d{8,14}$/.test(ean) ? ean : txt('cProd'));
     return { nome: txt('xProd'), codigo, codigoFornecedor: txt('cProd'), qtd: parseFloat(txt('qCom'))||0, custo: parseFloat(txt('vUnCom'))||0, total: parseFloat(txt('vProd'))||0, fornecedor };
   }).filter(i=>i.nome);
-  return { numero: tag(xml,'nNF'), emissao: tag(xml,'dhEmi'), fornecedor, total: parseFloat(tag(xml,'vNF'))||itens.reduce((a,i)=>a+i.total,0), itens };
+  const inf = xml.getElementsByTagName('infNFe')[0];
+  const idAttr = inf ? (inf.getAttribute('Id') || '') : '';
+  const chave = (idAttr.replace(/^NFe/i,'').match(/\d{44}/) || [tag(xml,'chNFe').match(/\d{44}/)?.[0] || ''])[0];
+  const cnpj = tag(xml.getElementsByTagName('emit')[0] || xml, 'CNPJ');
+  return { chave: chave || ('sem-chave:' + cnpj + ':' + tag(xml,'nNF') + ':' + tag(xml,'dhEmi')), numero: tag(xml,'nNF'), emissao: tag(xml,'dhEmi'), fornecedor, total: parseFloat(tag(xml,'vNF'))||itens.reduce((a,i)=>a+i.total,0), itens };
+}
+function garantirNfe(u) { if (!Array.isArray(u.nfeImportadas)) u.nfeImportadas = []; if (!('ultimaImportacaoNfe' in u)) u.ultimaImportacaoNfe = null; return u; }
+function botoesNfeHTML(u) {
+  garantirNfe(u);
+  const ult = u.ultimaImportacaoNfe;
+  const importados = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e'));
+  return `<p style="display:flex;gap:8px;flex-wrap:wrap">
+    ${ult ? `<button class="btn sec" id="btnDesfazerNfe">Desfazer última importação (NF-e ${esc(ult.notas.map(n=>n.numero).join(', '))})</button>` : ''}
+    ${importados.length ? `<button class="btn sec" id="btnZerarEstoqueNfe">Zerar estoque dos ${importados.length} produtos importados de NF-e (teste)</button>` : ''}
+  </p>`;
+}
+function ligarBotoesNfe(el) {
+  const bd = $('btnDesfazerNfe'); if (bd) bd.onclick = () => desfazerUltimaImportacaoNfe(el);
+  const bz = $('btnZerarEstoqueNfe'); if (bz) bz.onclick = () => zerarEstoqueImportadoNfe(el);
+}
+function desfazerUltimaImportacaoNfe(el) {
+  const u = garantirNfe(usuarioAtual()); const ult = u.ultimaImportacaoNfe;
+  if (!ult) return;
+  if (!confirm('Desfazer a última importação (NF-e ' + ult.notas.map(n=>n.numero).join(', ') + ')? O estoque somado será retirado e os produtos criados por ela, removidos.')) return;
+  let removidos = 0, ajustados = 0;
+  for (const m of [...ult.movimentos].reverse()) {
+    const prod = u.produtos.find(x => x.id === m.produtoId);
+    if (!prod) continue;
+    if (m.criado && !u.vendas.some(v => v.produtoId === prod.id)) { u.produtos = u.produtos.filter(x => x.id !== prod.id); removidos++; }
+    else { prod.estoque = Math.max(0, (prod.estoque || 0) - m.qtd); if (m.custoAnterior != null) prod.custo = m.custoAnterior; ajustados++; }
+  }
+  const chaves = new Set(ult.notas.map(n => n.chave));
+  u.nfeImportadas = u.nfeImportadas.filter(n => !chaves.has(n.chave));
+  u.ultimaImportacaoNfe = null;
+  salvarDB(); renderizarCatalogo();
+  el.innerHTML = `<div class="ok">Importação desfeita: ${removidos} produto(s) removido(s), ${ajustados} estoque(s) ajustado(s). A nota pode ser importada de novo, uma vez.</div>` + botoesNfeHTML(u);
+  ligarBotoesNfe(el);
+}
+function zerarEstoqueImportadoNfe(el) {
+  const u = garantirNfe(usuarioAtual());
+  const importados = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e'));
+  if (!importados.length) return;
+  if (!confirm('Zerar o estoque de ' + importados.length + ' produto(s) importados de NF-e? Use só para limpar teste duplicado. Depois importe a nota uma única vez para somar o estoque certo.')) return;
+  importados.forEach(x => { x.estoque = 0; });
+  salvarDB(); renderizarCatalogo();
+  el.innerHTML = `<div class="ok">Estoque zerado em ${importados.length} produto(s) importados. Agora selecione o XML da nota e importe uma única vez.</div>` + botoesNfeHTML(u);
+  ligarBotoesNfe(el);
 }
 async function importarNfe(arquivos) {
-  const el = $('resultadoNfe'); const notas=[]; const erros=[];
-  for (const arq of [...arquivos]) { try { notas.push({arquivo:arq.name, ...parseNfe(await arq.text())}); } catch(e){ erros.push(arq.name+': '+e.message); } }
-  const itens = notas.flatMap(n=>n.itens);
-  if (!itens.length) { el.innerHTML = '<div class="erro">Nenhum item encontrado. '+esc(erros.join(' '))+'</div>'; return; }
-  el.innerHTML = notas.map(n=>`<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}</div>`).join('') +
-    (erros.length?`<div class="erro">${esc(erros.join('<br>'))}</div>`:'') +
-    `<p><button class="btn" id="btnImportarTodosNfe">Importar todos (${itens.length}) somando estoque dos repetidos</button></p>
+  const el = $('resultadoNfe'); const u = garantirNfe(usuarioAtual());
+  el.innerHTML = '<div class="aviso">Lendo nota(s)…</div>'; // limpa mensagens antigas
+  const lidas = [], erros = [];
+  for (const arq of [...arquivos]) { try { lidas.push({ arquivo: arq.name, ...parseNfe(await arq.text()) }); } catch (e) { erros.push(arq.name + ': ' + e.message); } }
+  const jaImportadas = new Set(u.nfeImportadas.map(n => n.chave));
+  const vistas = new Set(), notas = [], duplicadas = [];
+  for (const n of lidas) {
+    if (jaImportadas.has(n.chave) || vistas.has(n.chave)) duplicadas.push(n);
+    else { vistas.add(n.chave); notas.push(n); }
+  }
+  const itens = notas.flatMap(n => n.itens.map(it => ({ ...it, chaveNota: n.chave })));
+  const avisoDup = duplicadas.length
+    ? `<div class="aviso">⚠️ ${duplicadas.length === 1 ? 'Esta nota já foi importada' : duplicadas.length + ' notas já importadas'} (NF-e ${esc([...new Set(duplicadas.map(n=>n.numero))].join(', '))}) — bloqueado para não somar o estoque de novo. Se o estoque ficou multiplicado em teste, use "Zerar estoque" abaixo e importe uma única vez.</div>` : '';
+  if (!itens.length) {
+    el.innerHTML = avisoDup + (erros.length ? `<div class="erro">${esc(erros.join(' '))}</div>` : '') + botoesNfeHTML(u);
+    ligarBotoesNfe(el); return;
+  }
+  el.innerHTML = avisoDup +
+    notas.map(n => `<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}</div>`).join('') +
+    (erros.length ? `<div class="erro">${esc(erros.join(' '))}</div>` : '') +
+    `<div id="msgImportacaoNfe"></div>
+     <p><button class="btn" id="btnImportarTodosNfe">Importar todos (${itens.length}) somando estoque dos repetidos</button></p>
      <table><tr><th>Produto</th><th>Código</th><th>Qtd</th><th>Custo unit.</th><th></th></tr>
-     ${itens.map((it,i)=>`<tr><td>${esc(it.nome)}</td><td>${esc(it.codigo)}</td><td>${it.qtd}</td><td>${BRL(it.custo)}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`).join('')}</table>`;
-  $('btnImportarTodosNfe').onclick = () => {
-    const u = usuarioAtual(); let novos=0, somados=0, barrados=0;
-    for (const it of itens) {
-      const ex = u.produtos.find(x => x.codigo && x.codigo===it.codigo);
-      if (ex) { ex.estoque += Math.round(it.qtd); ex.custo = it.custo; somados++; continue; }
-      if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
-      u.produtos.push(novoProduto({nome:it.nome,codigo:it.codigo,tipo:'outro',estoque:Math.round(it.qtd),custo:it.custo,preco:0,fornecedor:it.fornecedor,descricao:'Importado NF-e · cód. fornecedor '+it.codigoFornecedor+' · custo '+BRL(it.custo)+' · definir preço de venda'})); novos++;
+     ${itens.map((it,i)=>`<tr><td>${esc(it.nome)}</td><td>${esc(it.codigo)}</td><td>${it.qtd}</td><td>${BRL(it.custo)}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`).join('')}</table>` +
+    botoesNfeHTML(u);
+  ligarBotoesNfe(el);
+  $('btnImportarTodosNfe').onclick = (ev) => {
+    ev.target.disabled = true; ev.target.textContent = 'Importando…';
+    // Reconfere a trava no clique (outra aba/aparelho pode ter importado)
+    const jaAgora = new Set(u.nfeImportadas.map(n => n.chave));
+    const notasValidas = notas.filter(n => !jaAgora.has(n.chave));
+    if (!notasValidas.length) {
+      $('msgImportacaoNfe').innerHTML = '<div class="aviso">⚠️ Esta nota já foi importada — nada foi somado de novo.</div>';
+      ev.target.textContent = 'Já importada'; return;
     }
+    const chavesValidas = new Set(notasValidas.map(n => n.chave));
+    let novos = 0, somados = 0, barrados = 0; const movimentos = [];
+    for (const it of itens.filter(i => chavesValidas.has(i.chaveNota))) {
+      const qtd = Math.round(it.qtd);
+      const ex = u.produtos.find(x => x.codigo && x.codigo === it.codigo);
+      if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); ex.estoque += qtd; ex.custo = it.custo; somados++; continue; }
+      if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
+      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', estoque: qtd, custo: it.custo, preco: 0, fornecedor: it.fornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + BRL(it.custo) + ' · definir preço de venda' });
+      u.produtos.push(novo); movimentos.push({ produtoId: novo.id, qtd, criado: true }); novos++;
+    }
+    const registro = notasValidas.map(n => ({ chave: n.chave, numero: n.numero, fornecedor: n.fornecedor, total: n.total, em: new Date().toISOString() }));
+    u.nfeImportadas.push(...registro);
+    u.ultimaImportacaoNfe = { em: new Date().toISOString(), notas: registro, movimentos };
     salvarDB(); renderizarCatalogo();
-    el.insertAdjacentHTML('afterbegin', `<div class="${barrados?'aviso':'ok'}">Importação: ${novos} novos · ${somados} estoque somado${barrados?' · '+barrados+' barrados pelo limite do plano Grátis (30 produtos)':''}. Preço de venda ficou 0 — ajuste antes de vender.</div>`);
+    ev.target.textContent = 'Importado ✓';
+    $('msgImportacaoNfe').innerHTML = `<div class="${barrados ? 'aviso' : 'ok'}">Importação concluída uma única vez: ${novos} novos · ${somados} estoque somado${barrados ? ' · ' + barrados + ' barrados pelo limite do plano Grátis (30 produtos)' : ''}. Preço de venda ficou 0 — ajuste antes de vender. Errou? Use "Desfazer última importação" abaixo.</div>`;
+    const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el);
   };
   el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
     const it = itens[+b.dataset.nfe]; abrirFormProduto(null);
-    $('pNome').value=it.nome; $('pCodigo').value=it.codigo; $('pFornecedor').value=it.fornecedor;
-    $('pTipo').value='outro'; $('pEstoque').value=Math.round(it.qtd);
-    $('pDescricao').value='Custo NF-e '+BRL(it.custo)+' · cód. fornecedor '+it.codigoFornecedor;
+    $('pNome').value = it.nome; $('pCodigo').value = it.codigo; $('pFornecedor').value = it.fornecedor;
+    $('pTipo').value = 'outro'; $('pEstoque').value = Math.round(it.qtd);
+    $('pDescricao').value = 'Custo NF-e ' + BRL(it.custo) + ' · cód. fornecedor ' + it.codigoFornecedor;
     alert('Item pré-preenchido. Informe o preço de venda e salve.');
   });
 }
@@ -698,7 +778,7 @@ function salvarAjustes() {
 /* ---------- servidor e migração de dados ---------- */
 function exportarBackup() {
   const u = usuarioAtual();
-  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas };
+  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null };
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -713,7 +793,7 @@ function importarBackup(arquivo) {
       if (!dados.produtos || !dados.vendas) throw new Error('formato inválido');
       const u = usuarioAtual();
       if (!confirm('Restaurar o backup? Os dados atuais (produtos, vendas e ajustes) serão substituídos.')) return;
-      u.produtos = dados.produtos; u.vendas = dados.vendas;
+      u.produtos = dados.produtos; u.vendas = dados.vendas; u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
       if (dados.ajustes) u.ajustes = dados.ajustes;
       salvarDB(); carregarAjustesNaTela(); renderizarCatalogo();
       mostrarMsg($('msgServidor'), 'Backup restaurado: ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s).', 'ok');
@@ -749,7 +829,7 @@ function garantirDrive(u) {
 function montarPayloadDrive(revision) {
   const u = usuarioAtual();
   return { app: 'NVPrint3d Comercial', versao: 2, exportadoEm: new Date().toISOString(),
-    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas,
+    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
     plano: u.plano, planoAte: u.planoAte,
     sync: { revision, updatedAt: new Date().toISOString(), deviceId: (localStorage.getItem('nvprint3d_device_id') || (() => { const d = uid(); localStorage.setItem('nvprint3d_device_id', d); return d; })()) } };
 }
@@ -769,7 +849,7 @@ window.NVDriveContexto = function () {
       if (!remoto || !Array.isArray(remoto.produtos) || !Array.isArray(remoto.vendas)) throw new Error('Arquivo do Drive inválido.');
       window.__nvAplicandoRemoto = true;
       try {
-        u.produtos = remoto.produtos; u.vendas = remoto.vendas;
+        u.produtos = remoto.produtos; u.vendas = remoto.vendas; u.nfeImportadas = remoto.nfeImportadas || u.nfeImportadas || []; u.ultimaImportacaoNfe = remoto.ultimaImportacaoNfe || null;
         if (remoto.ajustes) u.ajustes = remoto.ajustes;
         if (remoto.usuario && remoto.usuario.googleSub) u.googleSub = remoto.usuario.googleSub;
         if (remoto.plano) { u.plano = remoto.plano; u.planoAte = remoto.planoAte || null; }
