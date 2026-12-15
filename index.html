@@ -228,10 +228,10 @@
 
     <!-- IMPORTAR NOTA FISCAL -->
     <div id="aba-nfe" class="painel escondido">
-      <h2>Importar nota fiscal (XML)</h2>
+      <h2>Importar nota fiscal (XML ou PDF)</h2>
       <div class="card">
-        <p class="sub">Envie um ou vários XML de NF-e. O app lê os itens (nome, código de barras, quantidade e custo) para ajudar no cadastro e na precificação. <strong>Cada nota entra uma única vez:</strong> se a mesma NF-e for selecionada de novo, o app bloqueia e não soma o estoque outra vez. <strong>O que é importado:</strong> nome, código de barras, quantidade (estoque), custo unitário e fornecedor de cada item; o preço de venda nasce sugerido pela porcentagem sobre o custo (editável em massa ou por produto) e dá para buscar imagens na internet por código de barras/nome.</p>
-        <input type="file" id="inputNfe" accept=".xml,text/xml" multiple>
+        <p class="sub"><strong>Prefira o XML da NF-e</strong> (o arquivo que o fornecedor manda por e-mail): ele traz código de barras, quantidade, custo e chave exatos. O <strong>PDF (DANFE)</strong> também entra, mas é só a folha impressa: normalmente <strong>não traz código de barras</strong> dos itens, então confira a prévia item a item antes de importar. <strong>Cada nota entra uma única vez:</strong> se a mesma NF-e for selecionada de novo, o app bloqueia e não soma o estoque outra vez. O preço de venda nasce sugerido pela porcentagem sobre o custo (editável em massa ou por produto). Imagem de produto <strong>não</strong> é buscada sozinha: use Ajustes &gt; Imagens dos produtos e revise as candidatas antes de aplicar.</p>
+        <input type="file" id="inputNfe" accept=".xml,.pdf,text/xml,application/pdf" multiple>
         <div id="resultadoNfe" style="margin-top:12px"></div>
         <button class="btn sec" id="btnVoltarNfe">Voltar aos ajustes</button>
       </div>
@@ -333,9 +333,21 @@
       </div>
 
       <div class="card">
-        <h2>Importar nota fiscal (XML)</h2>
-        <p class="sub">Importe o XML da NF-e do fornecedor: os itens entram no catálogo com nome, código de barras, quantidade e custo. Cada nota entra uma única vez.</p>
-        <button class="btn" id="btnImportarNfe">Importar nota fiscal (XML)</button>
+        <h2>Importar nota fiscal (XML ou PDF)</h2>
+        <p class="sub">Importe o XML da NF-e do fornecedor (recomendado: código de barras, quantidade e custo exatos) ou o PDF/DANFE (confira a prévia, PDF não traz código de barras). Cada nota entra uma única vez.</p>
+        <button class="btn" id="btnImportarNfe">Importar nota fiscal (XML ou PDF)</button>
+      </div>
+
+      <div class="card">
+        <h2>Imagens dos produtos</h2>
+        <p class="sub" id="qtdImagensAutomaticas">—</p>
+        <p class="sub">A busca <strong>não roda sozinha</strong> e foto por nome nunca entra sem você conferir: o botão abaixo procura candidatas (código de barras exato = confiável; nome = ilustrativa) e você aplica uma a uma. Toque numa foto do catálogo para ver maior.</p>
+        <div class="linha" style="flex-wrap:wrap;gap:8px">
+          <button class="btn sec" id="btnBuscarImagensAjustes">🖼 Buscar imagens e revisar</button>
+          <button class="btn perigo" id="btnRemoverImagensAjustes">🧹 Remover imagens automáticas</button>
+        </div>
+        <p class="sub">Remover apaga só as imagens vindas da internet/automáticas. Foto tirada por você (câmera/galeria) <strong>nunca</strong> é apagada. Num produto só: Catálogo &gt; "Remover foto da internet".</p>
+        <div id="msgImagensAjustes"></div>
       </div>
 
       <div class="card">

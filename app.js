@@ -195,7 +195,7 @@ function mostrarAba(nome) {
   if (nome === 'relatorio') renderizarRelatorio();
   if (nome === 'vendas') renderizarVendas();
   if (nome === 'catalogo') atualizarBadgeCarrinho();
-  if (nome === 'precificacao' || nome === 'ajustes') carregarAjustesNaTela();
+  if (nome === 'precificacao' || nome === 'ajustes') { carregarAjustesNaTela(); atualizarCardImagensAjustes(); }
   if (nome === 'planos') renderizarPlanos();
   if (nome === 'clientes') renderizarClientes();
   if (nome === 'nfe') { const u = usuarioAtual(); const el = $('resultadoNfe'); if (u && el) { el.innerHTML = botoesNfeHTML(u); ligarBotoesNfe(el); } }
@@ -271,6 +271,52 @@ function excluirSelecionados() {
   salvarDB(); renderizarCatalogo();
 }
 function fotoPrincipal(p) { return (p.fotos && p.fotos[0]) || ''; }
+/* Foto manual = data:URL (câmera/galeria reduzida no aparelho).
+   Foto automática/da internet = http(s):// e/ou fotoFonte gravada.
+   É assim que dá para remover só as erradas sem tocar nas manuais. */
+function fotoEhAutomatica(f) { return /^https?:\/\//i.test(String(f || '')); }
+function produtoTemFotoAutomatica(p) { return !!(p && ((p.fotos || []).some(fotoEhAutomatica) || p.fotoFonte)); }
+function contarFotosAutomaticas(u) { return (u.produtos || []).filter(produtoTemFotoAutomatica).length; }
+function removerImagensAutomaticas(u) {
+  let produtos = 0, fotos = 0;
+  (u.produtos || []).forEach(p => {
+    const antes = (p.fotos || []).length;
+    const mantidas = (p.fotos || []).filter(f => !fotoEhAutomatica(f));
+    if (mantidas.length !== antes || p.fotoFonte) {
+      fotos += antes - mantidas.length; produtos++;
+      p.fotos = mantidas; delete p.fotoFonte; delete p.fotoBuscaTentadaEm;
+    }
+  });
+  return { produtos, fotos };
+}
+function removerFotoAutomaticaProduto(id) {
+  const u = usuarioAtual(); const p = u && u.produtos.find(x => x.id === id); if (!p) return;
+  if (!confirm('Remover a foto automática (da internet) de "' + p.nome + '"? Foto tirada por você não é apagada.')) return;
+  p.fotos = (p.fotos || []).filter(f => !fotoEhAutomatica(f));
+  delete p.fotoFonte; delete p.fotoBuscaTentadaEm;
+  salvarDB(); renderizarCatalogo();
+}
+/* Clicar na imagem abre maior (lightbox) — catálogo, vendas, cadastro. */
+function abrirImagemGrande(src, legenda) {
+  if (!src || typeof document === 'undefined' || !document.body) return;
+  fecharImagemGrande();
+  const fundo = document.createElement('div');
+  fundo.id = 'lightboxFoto'; fundo.className = 'lightbox-foto';
+  fundo.innerHTML = '<button class="lightbox-fechar" aria-label="Fechar">×</button>' +
+    '<img src="' + String(src).replace(/"/g, '&quot;') + '" alt="">' +
+    (legenda ? '<div class="lightbox-legenda">' + esc(legenda) + '</div>' : '');
+  fundo.onclick = fecharImagemGrande;
+  document.body.appendChild(fundo);
+}
+function fecharImagemGrande() {
+  const el = typeof document !== 'undefined' && document.getElementById && document.getElementById('lightboxFoto');
+  if (el && el.remove) el.remove();
+}
+function imgAmpliavel(p) {
+  const f = fotoPrincipal(p);
+  return f ? `<img src="${f}" alt="" class="img-ampliavel" data-ampliar="${esc(p.nome)}" title="Toque para ver maior">`
+           : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>';
+}
 /* Estoque mínimo (padrão dos gerenciadores: Bling/Conta Azul/Kyte avisam
    antes de faltar). Produto antigo sem o campo usa 2 como mínimo. */
 function estoqueMinimoDe(p) { return p.estoqueMinimo != null ? Math.max(0, parseInt(p.estoqueMinimo) || 0) : 0; }
@@ -307,10 +353,10 @@ function converterPacotesAutomatico(u) {
   });
   return converteu;
 }
-let imagensAutoDisparadas = false;
 function renderizarCatalogo() {
   const u = usuarioAtual(); if (!u) return;
-  if (!imagensAutoDisparadas) { imagensAutoDisparadas = true; typeof setTimeout !== 'undefined' && setTimeout(buscarImagensAutomaticamente, 800); }
+  /* SEM busca automática de imagem: a v21 aplicava foto ilustrativa por
+     nome sem conferir e errou (50 fotos). Busca só manual, com revisão. */
   atualizarBadgeCarrinho();
   // Pacotes antigos (CX.C/12 etc.) convertem sozinhos p/ unidade
   const converteuPacotes = converterPacotesAutomatico(u);
@@ -377,7 +423,7 @@ function renderizarCatalogo() {
   el.innerHTML = lista.map(p => `
     <div class="produto">
       <input type="checkbox" data-selecionar="${p.id}" ${produtosSelecionados.has(p.id)?'checked':''} style="width:22px;height:22px;align-self:center" title="Marcar produto">
-      ${fotoPrincipal(p) ? `<img src="${fotoPrincipal(p)}" alt="">` : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>'}
+      ${imgAmpliavel(p)}
       <div class="info">
         <strong>${esc(p.nome)}</strong> ${p.fotos && p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
         <div class="preco">${BRL(p.preco)}${(p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>
@@ -387,6 +433,7 @@ function renderizarCatalogo() {
       <div class="linha">
         <button class="btn peq" data-vender="${p.id}">🛒 Vender</button>
         <button class="btn sec peq" data-editar="${p.id}">Editar</button>
+        ${produtoTemFotoAutomatica(p) ? `<button class="btn sec peq" data-remover-foto-auto="${p.id}">Remover foto da internet</button>` : ''}
         <button class="btn peq perigo" data-excluir="${p.id}">Excluir</button>
       </div>
     </div>`).join('');
@@ -396,6 +443,7 @@ function renderizarCatalogo() {
     const ct = $('selecionarTodosProdutos'); if (ct) ct.checked = lista.every(p => produtosSelecionados.has(p.id));
   });
   el.querySelectorAll('[data-vender]').forEach(b => b.onclick = () => venderRapido(b.dataset.vender));
+  el.querySelectorAll('[data-remover-foto-auto]').forEach(b => b.onclick = () => removerFotoAutomaticaProduto(b.dataset.removerFotoAuto));
   el.querySelectorAll('[data-editar]').forEach(b => b.onclick = () => abrirFormProduto(b.dataset.editar));
   el.querySelectorAll('[data-excluir]').forEach(b => b.onclick = () => {
     if (!confirm('Excluir este produto?')) return;
@@ -517,7 +565,7 @@ function renderizarVendas() {
       if (!p) return `<div class="produto"><div class="info"><strong>Produto removido do catálogo</strong></div><button class="btn sec peq" data-carrinho-remover="${i}">Remover</button></div>`;
       const preco = precoDoItem(p, item);
       return `<div class="produto">
-        ${fotoPrincipal(p) ? `<img src="${fotoPrincipal(p)}" alt="">` : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>'}
+        ${imgAmpliavel(p)}
         <div class="info"><strong>${esc(p.nome)}</strong>${item.tipo === 'pacote' ? ' <span class="meta">(pacote c/' + p.unidadesPacote + ')</span>' : ''}
           <div class="meta">${BRL(preco)} ${item.tipo === 'pacote' ? '/ pacote' : '/ unidade'} · estoque ${p.estoque} un.</div>
           <div class="linha" style="gap:6px;align-items:center;margin-top:4px">
@@ -643,7 +691,7 @@ function renderizarGaleriaForm() {
   const g = $('galeriaProduto');
   g.innerHTML = fotosTemporarias.map((f, i) => `
     <div class="foto ${i === 0 ? 'principal' : ''}">
-      <img src="${f}" alt="Foto ${i + 1}">
+      <img src="${f}" alt="Foto ${i + 1}" class="img-ampliavel" data-ampliar="Foto ${i + 1}" title="Toque para ver maior">
       <button class="x" data-remover-foto="${i}" title="Remover">×</button>
       <button class="estrela" data-principal-foto="${i}" title="Tornar principal">${i === 0 ? '★' : '☆'}</button>
     </div>`).join('');
@@ -845,6 +893,94 @@ function parseNfe(texto) {
   const cnpj = tag(xml.getElementsByTagName('emit')[0] || xml, 'CNPJ');
   return { chave: chave || ('sem-chave:' + cnpj + ':' + tag(xml,'nNF') + ':' + tag(xml,'dhEmi')), numero: tag(xml,'nNF'), emissao: tag(xml,'dhEmi'), fornecedor, total: parseFloat(tag(xml,'vNF'))||itens.reduce((a,i)=>a+i.total,0), itens };
 }
+
+/* ---------- importar NF-e em PDF (DANFE) ----------
+   XML é o formato certo: traz EAN, custo, qtd, unidade e chave exatos.
+   O PDF (DANFE) é só a representação impressa: normalmente NÃO traz o
+   XML embutido nem o código de barras (cEAN) dos itens — só o código
+   do fornecedor. Por isso PDF aqui é fallback best-effort:
+   1) se o PDF tiver XML anexado, usa o XML (melhor caminho);
+   2) senão extrai o texto (pdf.js) e lê as linhas de itens;
+   3) cai na MESMA prévia editável do XML — nada grava sem conferir.
+   Sem EAN, produto repetido é reconhecido por nome exato + fornecedor. */
+function numeroBR(s) {
+  if (s == null) return 0;
+  s = String(s).trim().replace(/\s/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const v = parseFloat(s); return isFinite(v) ? v : 0;
+}
+function parseDanfeTexto(texto) {
+  const bruto = String(texto || '');
+  const soDigitos = bruto.replace(/\D/g, '');
+  const chave = (bruto.match(/(?:\d[ .]?){44}/) || [''])[0].replace(/\D/g, '').slice(0, 44);
+  const chaveOk = chave.length === 44 ? chave : (soDigitos.match(/\d{44}/) || [''])[0];
+  const numero = (bruto.match(/N[º°o.]?\s*[:.]?\s*0*(\d{1,9})\b/i) || [])[1] || '';
+  let fornecedor = '';
+  const mForn = bruto.match(/(?:EMITENTE|Emitente)[\s\S]{0,200}?([A-ZÀ-Ú0-9][A-ZÀ-Ú0-9 .,&-]{4,60}(?:LTDA|EIRELI|ME|EPP|S\.?A\.?)?)\s*(?:CNPJ|CPF|IE\b)/);
+  if (mForn) fornecedor = mForn[1].trim().replace(/\s+/g, ' ');
+  const itens = [];
+  // Linha típica DANFE: CODIGO DESCRICAO NCM(8) CST(3) CFOP(4) UN QTD V.UNIT V.TOTAL [BC ICMS...]
+  const reItem = /^(\S{1,20})\s+(.+?)\s+(\d{8})\s+(\d{3})\s+(\d{4})\s+([A-Z]{1,4})\s+([\d.,]+)\s+([\d.,]+)\s+([\d.,]+)/;
+  for (const linhaRaw of bruto.split(/\n/)) {
+    const linha = linhaRaw.trim().replace(/\s+/g, ' ');
+    const m = linha.match(reItem);
+    if (!m) continue;
+    const nome = m[2].trim();
+    if (nome.length < 3 || /DESCRI/i.test(nome)) continue;
+    const qtd = numeroBR(m[7]), custo = numeroBR(m[8]), total = numeroBR(m[9]);
+    if (!(qtd > 0) || !(custo >= 0)) continue;
+    itens.push({ nome, codigo: '', codigoFornecedor: m[1], unidade: m[6], qtd, custo, total: total || qtd * custo, fornecedor });
+  }
+  if (!itens.length) throw new Error('não consegui ler os itens deste PDF (DANFE fora do padrão ou PDF escaneado/imagem). Peça o XML da NF-e ao fornecedor — é o formato certo e importa exato.');
+  return { chave: chaveOk || ('pdf-sem-chave:' + fornecedor + ':' + numero + ':' + itens.length + ':' + itens.reduce((a, i) => a + i.total, 0).toFixed(2)),
+           numero, emissao: '', fornecedor, total: itens.reduce((a, i) => a + i.total, 0), itens, viaPdf: true };
+}
+let pdfJsCarregando = null;
+function carregarPdfJs() {
+  if (typeof window !== 'undefined' && window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (pdfJsCarregando) return pdfJsCarregando;
+  pdfJsCarregando = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload = () => {
+      try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; } catch (e) {}
+      resolve(window.pdfjsLib);
+    };
+    s.onerror = () => { pdfJsCarregando = null; reject(new Error('sem internet para carregar o leitor de PDF — tente de novo online, ou importe o XML.')); };
+    document.head.appendChild(s);
+  });
+  return pdfJsCarregando;
+}
+async function parseNfePdf(arquivo) {
+  const pdfjs = await carregarPdfJs();
+  const dados = new Uint8Array(await arquivo.arrayBuffer());
+  const pdf = await pdfjs.getDocument({ data: dados }).promise;
+  // 1) XML anexado ao PDF (raro, mas é o caminho exato)
+  try {
+    const anexos = await pdf.getAttachments();
+    if (anexos) for (const nome of Object.keys(anexos)) {
+      if (/\.xml$/i.test(nome)) {
+        const txt = new TextDecoder().decode(anexos[nome].content);
+        if (/<(nfeProc|NFe|infNFe)/.test(txt)) return parseNfe(txt);
+      }
+    }
+  } catch (e) { /* sem anexo: segue p/ texto */ }
+  // 2) texto do DANFE, página a página, linha a linha (y aproximado)
+  let texto = '';
+  for (let pg = 1; pg <= pdf.numPages; pg++) {
+    const page = await pdf.getPage(pg);
+    const conteudo = await page.getTextContent();
+    const linhas = {};
+    conteudo.items.forEach(it => {
+      const y = Math.round(it.transform[5]);
+      (linhas[y] = linhas[y] || []).push({ x: it.transform[4], s: it.str });
+    });
+    Object.keys(linhas).sort((a, b) => b - a).forEach(y => {
+      texto += linhas[y].sort((a, b) => a.x - b.x).map(o => o.s).join(' ') + '\n';
+    });
+  }
+  return parseDanfeTexto(texto);
+}
 /* Preço de venda sugerido na importação: custo + margem % configurável,
    arredondado p/ ,90. Manual sempre vence: % só preenche quem está sem preço
    ou quando o dono manda aplicar em massa. */
@@ -895,10 +1031,20 @@ function salvarPrecoManualNfe(id, valor, el) {
   prod.preco = v; prod.margemPct = null; salvarDB(); renderizarCatalogo();
   if (el) { el.innerHTML = `<div class="ok">Preço de "${esc(prod.nome)}" salvo manualmente: ${BRL(v)}.</div>` + botoesNfeHTML(u); ligarBotoesNfe(el); }
 }
-/* Imagens automáticas (fontes livres, sem chave): 1) código de barras nas
-   bases abertas Open Products/Food/Beauty Facts; 2) nome simplificado no
-   Wikimedia Commons (imagem ilustrativa). Fonte fica gravada no produto.
-   Falha/timeout num produto não trava os outros. */
+/* Imagens de produto — FORMA CORRETA (correção 14/12/2026):
+   A v21 buscava sozinha ao abrir/importar e aplicava a 1ª imagem do
+   Wikimedia pelo NOME simplificado ("caneta esferografica cis") — isso
+   é foto ilustrativa de qualquer caneta, não do produto: 50 erradas.
+   Regras novas:
+   1) NENHUMA busca automática. Só manual, pelo botão, com revisão.
+   2) Código de barras (EAN exato) nas bases abertas Open Products/
+      Food/Beauty Facts = candidata confiável, mas ainda mostrada na
+      revisão antes de aplicar (pode aplicar todas as EAN de uma vez).
+   3) Busca por nome = só candidata ilustrativa na revisão; NUNCA
+      aplicada sozinha — só entra se a pessoa tocar "Usar esta".
+   4) Foto manual (data:URL) nunca é trocada nem removida pela limpeza.
+   Papelaria BR tem cobertura baixa nessas bases: sem EAN exato, o
+   certo é fotografar o produto (Editar > foto). */
 async function buscarJsonTimeout(url, ms) {
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), ms || 8000) : null;
@@ -910,53 +1056,124 @@ function termoBuscaImagem(nome) {
   return (nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Za-z]+/)
     .filter(w => w.length > 2 && !parar.has(w.toUpperCase())).slice(0, 3).join(' ').toLowerCase();
 }
-async function buscarImagemProduto(prod) {
+/* Só EAN exato. Retorna candidata ou null — NÃO aplica nada. */
+async function buscarImagemPorEan(prod) {
   const codigo = String(prod.codigo || '').replace(/\D/g, '');
-  if (/^\d{8,14}$/.test(codigo)) {
-    for (const host of ['world.openproductsfacts.org', 'world.openfoodfacts.org', 'world.openbeautyfacts.org']) {
-      const d = await buscarJsonTimeout(`https://${host}/api/v2/product/${codigo}.json?fields=product_name,image_front_url,image_url`);
-      const img = d && d.product && (d.product.image_front_url || d.product.image_url);
-      if (img) return { url: img, fonte: host.replace('world.', '').replace('.org', '') + ' (código de barras)' };
-    }
-  }
-  const termo = termoBuscaImagem(prod.nome);
-  if (termo) {
-    const url = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&origin=*&gsrsearch=' + encodeURIComponent(termo + ' filetype:bitmap');
-    const d = await buscarJsonTimeout(url);
-    const paginas = d && d.query && d.query.pages ? Object.values(d.query.pages).sort((a, b) => (a.index || 0) - (b.index || 0)) : [];
-    for (const pg of paginas) {
-      const info = pg.imageinfo && pg.imageinfo[0];
-      if (info && /^image\/(jpeg|png|webp)/.test(info.mime || '') && (info.thumburl || info.url))
-        return { url: info.thumburl || info.url, fonte: 'Wikimedia Commons (busca por "' + termo + '", ilustrativa — confira)' };
-    }
+  if (!/^\d{8,14}$/.test(codigo)) return null;
+  for (const host of ['world.openproductsfacts.org', 'world.openfoodfacts.org', 'world.openbeautyfacts.org']) {
+    const d = await buscarJsonTimeout(`https://${host}/api/v2/product/${codigo}.json?fields=product_name,image_front_url,image_url`);
+    const img = d && d.product && (d.product.image_front_url || d.product.image_url);
+    if (img) return { url: img, tipo: 'ean', fonte: host.replace('world.', '').replace('.org', '') + ' (código de barras ' + codigo + ')' };
   }
   return null;
 }
+/* Compat: buscarImagemProduto agora é SÓ EAN exato (nome nunca sozinho). */
+async function buscarImagemProduto(prod) { return buscarImagemPorEan(prod); }
+/* Candidatas por nome (ilustrativas) — só para a tela de revisão. */
+async function buscarCandidatasPorNome(prod) {
+  const termo = termoBuscaImagem(prod.nome);
+  if (!termo) return [];
+  const url = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&origin=*&gsrsearch=' + encodeURIComponent(termo + ' filetype:bitmap');
+  const d = await buscarJsonTimeout(url);
+  const paginas = d && d.query && d.query.pages ? Object.values(d.query.pages).sort((a, b) => (a.index || 0) - (b.index || 0)) : [];
+  const out = [];
+  for (const pg of paginas) {
+    const info = pg.imageinfo && pg.imageinfo[0];
+    if (info && /^image\/(jpeg|png|webp)/.test(info.mime || '') && (info.thumburl || info.url))
+      out.push({ url: info.thumburl || info.url, tipo: 'nome', fonte: 'Wikimedia Commons (busca por "' + termo + '", ilustrativa — confira)' });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+function aplicarImagemRevisada(prod, cand) {
+  if (!prod || !cand || !cand.url) return false;
+  if ((prod.fotos || []).some(f => !fotoEhAutomatica(f))) return false; // tem foto manual: não mexe
+  prod.fotos = [cand.url];
+  prod.fotoFonte = cand.fonte;
+  prod.fotoBuscaTentadaEm = new Date().toISOString();
+  return true;
+}
 let buscandoImagens = false;
-async function buscarImagensImportados(el, automatico) {
+let propostasImagem = []; // [{produtoId, nome, candidatas:[...]}] aguardando revisão
+/* Busca MANUAL com revisão: coleta candidatas e MOSTRA; não aplica nada
+   sozinha (nem EAN). Aplicar = botão na revisão. */
+async function buscarImagensImportados(el) {
   if (buscandoImagens) return;
   const u = garantirNfe(usuarioAtual()); if (!u) return;
-  const alvos = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e') && !(x.fotos && x.fotos.length) && (!automatico || !x.fotoBuscaTentadaEm));
+  const alvos = u.produtos.filter(x => !(x.fotos && x.fotos.length));
   const progresso = el || $('progressoImagens');
-  if (!alvos.length) { if (!automatico && el) { el.innerHTML = '<div class="aviso">Nenhum produto importado sem foto.</div>' + botoesNfeHTML(u); ligarBotoesNfe(el); } return; }
-  buscandoImagens = true;
-  let achadas = 0, semFoto = 0;
+  if (!alvos.length) { if (el) { el.innerHTML = '<div class="aviso">Nenhum produto sem foto.</div>' + botoesNfeHTML(u); ligarBotoesNfe(el); } return; }
+  buscandoImagens = true; propostasImagem = [];
+  let comEan = 0, soNome = 0, semNada = 0;
   try {
     for (let i = 0; i < alvos.length; i++) {
-      if (progresso) progresso.innerHTML = `<div class="aviso">🖼 Buscando imagens automáticas… ${i + 1}/${alvos.length} (${achadas} achadas). Só produtos sem foto; foto manual nunca é trocada. Pode continuar usando o app.</div>`;
-      const r = await buscarImagemProduto(alvos[i]);
+      if (progresso) progresso.innerHTML = `<div class="aviso">🖼 Procurando candidatas… ${i + 1}/${alvos.length} (EAN exato: ${comEan} · só nome/ilustrativa: ${soNome}). Nada é aplicado sem você conferir.</div>`;
+      const ean = await buscarImagemPorEan(alvos[i]);
+      const candidatas = ean ? [ean] : await buscarCandidatasPorNome(alvos[i]);
       alvos[i].fotoBuscaTentadaEm = new Date().toISOString();
-      if (r && !(alvos[i].fotos && alvos[i].fotos.length)) { alvos[i].fotos = [r.url]; alvos[i].fotoFonte = r.fonte; achadas++; }
-      else semFoto++;
-      salvarDB();
+      if (candidatas.length) { propostasImagem.push({ produtoId: alvos[i].id, nome: alvos[i].nome, candidatas }); ean ? comEan++ : soNome++; }
+      else semNada++;
     }
   } finally { buscandoImagens = false; }
-  renderizarCatalogo();
-  const resumo = `<div class="${achadas ? 'ok' : 'aviso'}">🖼 Imagens automáticas: ${achadas} produto(s) ganharam foto (busca por código de barras/nome, fonte gravada), ${semFoto} sem foto nas fontes livres — fotografe no cadastro se quiser. Confira se a imagem combina.</div>`;
-  if (automatico) { const pr = $('progressoImagens'); if (pr) pr.innerHTML = resumo; }
-  else if (el) { el.innerHTML = resumo + botoesNfeHTML(u); ligarBotoesNfe(el); }
+  salvarDB();
+  const destino = el || $('progressoImagens');
+  if (destino) { destino.innerHTML = htmlRevisaoImagens(comEan, soNome, semNada) + (el ? botoesNfeHTML(u) : ''); ligarRevisaoImagens(destino); if (el) ligarBotoesNfe(el); }
 }
-function buscarImagensAutomaticamente() { buscarImagensImportados(null, true); }
+function htmlRevisaoImagens(comEan, soNome, semNada) {
+  if (!propostasImagem.length)
+    return `<div class="aviso">🖼 Nenhuma candidata encontrada nas fontes livres (${semNada} produto(s) sem foto). Papelaria brasileira quase não está nessas bases — o certo é fotografar: Catálogo &gt; Editar &gt; foto.</div>`;
+  const linha = pr => `<div class="produto"><div class="info"><strong>${esc(pr.nome)}</strong>
+      <div class="meta">${pr.candidatas[0].tipo === 'ean' ? '✅ Código de barras exato — confira e aplique' : '⚠ Só busca por nome (ilustrativa) — só use se for MESMO este produto'}</div>
+      <div class="linha" style="flex-wrap:wrap;gap:8px;margin-top:6px">${pr.candidatas.map((c, ci) => `
+        <span style="text-align:center"><img src="${c.url}" alt="" class="img-ampliavel" data-ampliar="${esc(pr.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br>
+        <button class="btn sec peq" data-usar-imagem="${pr.produtoId}:${ci}">Usar esta</button></span>`).join('')}
+      </div></div></div>`;
+  return `<div class="card" style="margin:10px 0"><strong>🖼 Revisar imagens antes de aplicar</strong>
+    <p class="sub">${comEan} por código de barras exato · ${soNome} só por nome (ilustrativa, confira uma a uma) · ${semNada} sem candidata. Toque na foto para ver maior. Nada entra sem você tocar em "Usar esta".</p>
+    ${comEan ? `<p><button class="btn" id="btnAplicarEanImagens">Aplicar as ${comEan} de código de barras exato</button></p>` : ''}
+    <div id="listaRevisaoImagens">${propostasImagem.map(linha).join('')}</div></div>`;
+}
+function ligarRevisaoImagens(el) {
+  const u = usuarioAtual(); if (!u || !el) return;
+  el.querySelectorAll('[data-usar-imagem]').forEach(b => b.onclick = () => {
+    const [id, ci] = b.dataset.usarImagem.split(':');
+    const pr = propostasImagem.find(x => x.produtoId === id);
+    const prod = u.produtos.find(x => x.id === id);
+    if (pr && prod && aplicarImagemRevisada(prod, pr.candidatas[+ci])) {
+      propostasImagem = propostasImagem.filter(x => x.produtoId !== id);
+      salvarDB(); renderizarCatalogo();
+      b.closest('.produto').innerHTML = '<div class="info">✅ Foto aplicada em <strong>' + esc(prod.nome) + '</strong>. Errada? Catálogo &gt; "Remover foto da internet".</div>';
+    }
+  });
+  const btnEan = el.querySelector('#btnAplicarEanImagens');
+  if (btnEan) btnEan.onclick = () => {
+    let n = 0;
+    propostasImagem.filter(pr => pr.candidatas[0].tipo === 'ean').forEach(pr => {
+      const prod = u.produtos.find(x => x.id === pr.produtoId);
+      if (prod && aplicarImagemRevisada(prod, pr.candidatas[0])) n++;
+    });
+    propostasImagem = propostasImagem.filter(pr => pr.candidatas[0].tipo !== 'ean');
+    salvarDB(); renderizarCatalogo();
+    btnEan.textContent = '✅ ' + n + ' foto(s) de EAN aplicadas'; btnEan.disabled = true;
+  };
+}
+/* Remoção em massa das fotos erradas (Ajustes) — só automáticas. */
+function acaoRemoverImagensAutomaticas() {
+  const u = usuarioAtual(); if (!u) return;
+  const n = contarFotosAutomaticas(u);
+  const el = $('msgImagensAjustes');
+  if (!n) { if (el) el.innerHTML = '<div class="aviso">Nenhuma imagem automática/da internet para remover. Fotos tiradas por você ficam.</div>'; return; }
+  if (!confirm('Remover as imagens automáticas (da internet) de ' + n + ' produto(s)?\n\nFoto tirada por você (câmera/galeria) NÃO é apagada. Os produtos ficam sem foto, prontos para fotografar ou revisar candidatas.')) return;
+  const r = removerImagensAutomaticas(u);
+  salvarDB(); renderizarCatalogo(); atualizarCardImagensAjustes();
+  if (el) el.innerHTML = '<div class="ok">🧹 Removidas imagens automáticas de ' + r.produtos + ' produto(s) (' + r.fotos + ' foto(s)). Fotos manuais preservadas.</div>';
+}
+function atualizarCardImagensAjustes() {
+  const u = usuarioAtual(); const el = $('qtdImagensAutomaticas'); if (!u || !el) return;
+  const n = contarFotosAutomaticas(u);
+  const semFoto = u.produtos.filter(p => !(p.fotos && p.fotos.length)).length;
+  el.textContent = n + ' produto(s) com imagem automática/da internet · ' + semFoto + ' sem foto.';
+}
 function garantirNfe(u) { if (!Array.isArray(u.nfeImportadas)) u.nfeImportadas = []; if (!('ultimaImportacaoNfe' in u)) u.ultimaImportacaoNfe = null; return u; }
 function botoesNfeHTML(u) {
   garantirNfe(u);
@@ -969,7 +1186,8 @@ function botoesNfeHTML(u) {
       <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <input id="margemNfeMassa" type="number" min="0" step="1" value="${margemRevenda(u)}" style="width:90px"> <span>%</span>
         <button class="btn" id="btnAplicarMargemNfe">Aplicar % em todos (${importados.length})</button>
-        ${semFoto ? `<button class="btn sec" id="btnImagensNfe">Buscar imagens na internet (${semFoto} sem foto)</button>` : ''}
+        ${semFoto ? `<button class="btn sec" id="btnImagensNfe">Buscar imagens e revisar (${semFoto} sem foto)</button>` : ''}
+        ${contarFotosAutomaticas(u) ? `<button class="btn sec" id="btnRemoverImagensAuto">🧹 Remover imagens automáticas (${contarFotosAutomaticas(u)})</button>` : ''}
       </p>
       <details><summary>Ajustar preço manual por produto</summary>
       <table><tr><th>Produto</th><th>Custo un. (pacote)</th><th>% só neste</th><th></th><th>Preço venda manual (R$)</th><th></th></tr>
@@ -988,6 +1206,7 @@ function ligarBotoesNfe(el) {
   const bp = $('btnConverterPacotesNfe'); if (bp) bp.onclick = () => converterPacotesImportados(el);
   const bm = $('btnAplicarMargemNfe'); if (bm) bm.onclick = () => aplicarMargemImportados(el);
   const bi = $('btnImagensNfe'); if (bi) bi.onclick = () => buscarImagensImportados(el);
+  const brm = $('btnRemoverImagensAuto'); if (brm) brm.onclick = acaoRemoverImagensAutomaticas;
   el.querySelectorAll('[data-preco-manual]').forEach(b => b.onclick = () => salvarPrecoManualNfe(b.dataset.precoManual, ($('precoManual-' + b.dataset.precoManual) || {}).value, el));
   el.querySelectorAll('[data-pct-produto]').forEach(b => b.onclick = () => aplicarPctProdutoNfe(b.dataset.pctProduto, ($('pctProduto-' + b.dataset.pctProduto) || {}).value, el));
 }
@@ -1040,7 +1259,12 @@ async function importarNfe(arquivos) {
   const el = $('resultadoNfe'); const u = garantirNfe(usuarioAtual());
   el.innerHTML = '<div class="aviso">Lendo nota(s)…</div>'; // limpa mensagens antigas
   const lidas = [], erros = [];
-  for (const arq of [...arquivos]) { try { lidas.push({ arquivo: arq.name, ...parseNfe(await arq.text()) }); } catch (e) { erros.push(arq.name + ': ' + e.message); } }
+  for (const arq of [...arquivos]) {
+    try {
+      const nota = /\.pdf$/i.test(arq.name) || arq.type === 'application/pdf' ? await parseNfePdf(arq) : parseNfe(await arq.text());
+      lidas.push({ arquivo: arq.name, ...nota });
+    } catch (e) { erros.push(arq.name + ': ' + e.message); }
+  }
   const jaImportadas = new Set(u.nfeImportadas.map(n => n.chave));
   const vistas = new Set(), notas = [], duplicadas = [];
   for (const n of lidas) {
@@ -1055,7 +1279,7 @@ async function importarNfe(arquivos) {
     ligarBotoesNfe(el); return;
   }
   el.innerHTML = avisoDup +
-    notas.map(n => `<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}</div>`).join('') +
+    notas.map(n => `<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}${n.viaPdf ? ' · <strong>lida do PDF (DANFE): confira item a item — PDF não traz código de barras; o XML importa exato</strong>' : ''}</div>`).join('') +
     (erros.length ? `<div class="erro">${esc(erros.join(' '))}</div>` : '') +
     `<div id="msgImportacaoNfe"></div>
      <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label>Margem sobre o custo:</label>
@@ -1096,7 +1320,8 @@ async function importarNfe(arquivos) {
       const precoManual = campoPreco ? parseFloat(campoPreco.value) : NaN;
       const precoVenda = isFinite(precoManual) && precoManual >= 0 ? precoManual : precoSugerido(custoUn, margemRevenda(u));
       const precoPacote = un > 1 ? precoSugerido(it.custo, margemRevenda(u)) : 0;
-      const ex = u.produtos.find(x => x.codigo && x.codigo === it.codigo);
+      const ex = u.produtos.find(x => x.codigo && it.codigo && x.codigo === it.codigo)
+        || (!it.codigo ? u.produtos.find(x => (x.nome || '').trim().toUpperCase() === (it.nome || '').trim().toUpperCase() && (x.fornecedor || '') === (it.fornecedor || '')) : null);
       if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); ex.estoque += qtd; ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote) ex.precoPacote = precoPacote; ex.preco = precoVenda; ex.categoria = detectarCategoria(it.nome); somados++; continue; }
       if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
       const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, fornecedor: it.fornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
@@ -1108,7 +1333,7 @@ async function importarNfe(arquivos) {
     salvarDB(); renderizarCatalogo();
     ev.target.textContent = 'Importado ✓';
     $('msgImportacaoNfe').innerHTML = `<div class="${barrados ? 'aviso' : 'ok'}">Importação concluída uma única vez: ${novos} novos · ${somados} estoque somado${barrados ? ' · ' + barrados + ' barrados pelo limite do plano Grátis (30 produtos)' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo. Errou? Use "Desfazer última importação" abaixo.</div>`;
-    const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el); buscarImagensAutomaticamente();
+    const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el);
   };
   el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
     const it = itens[+b.dataset.nfe]; abrirFormProduto(null);
@@ -1670,6 +1895,11 @@ async function cadastrarCliente() {
 
 /* ---------- inicialização / eventos ---------- */
 function ligarEventos() {
+  document.addEventListener('click', e => {
+    const img = e.target && e.target.closest ? e.target.closest('img[data-ampliar]') : null;
+    if (img) abrirImagemGrande(img.getAttribute('src'), img.getAttribute('data-ampliar'));
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharImagemGrande(); });
   $('btnEntrar').onclick = entrar;
   const bGoogle = $('btnGoogle'); if (bGoogle) bGoogle.onclick = entrarComGoogle;
   try { if (localStorage.getItem('nvprint3d_google_aceite') && $('googleAceite')) $('googleAceite').checked = true; } catch (e) {}
@@ -1699,6 +1929,8 @@ function ligarEventos() {
   $('btnBuscarCodigo').onclick = () => buscarCodigo($('codigoManual').value);
   $('btnVoltarCodigo').onclick = () => { pararCamera(); mostrarAba('catalogo'); };
   $('btnImportarNfe').onclick = () => mostrarAba('nfe');
+  const bRemImg = $('btnRemoverImagensAjustes'); if (bRemImg) bRemImg.onclick = acaoRemoverImagensAutomaticas;
+  const bBusImg = $('btnBuscarImagensAjustes'); if (bBusImg) bBusImg.onclick = () => buscarImagensImportados($('msgImagensAjustes'));
   $('btnVoltarNfe').onclick = () => mostrarAba('ajustes');
   $('inputNfe').onchange = e => { if (e.target.files.length) importarNfe(e.target.files); };
   $('btnCalcular').onclick = mostrarCalculo;

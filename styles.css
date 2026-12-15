@@ -60,3 +60,9 @@ video#camera { width: 100%; border-radius: 12px; background: #000; }
 .moldura { border: 3px solid var(--verde); border-radius: 12px; margin: -70px auto 10px; width: 80%; height: 90px; position: relative; z-index: 2; }
 footer { text-align: center; color: var(--cinza); font-size: 12px; padding: 20px; }
 .escondido { display: none !important; }
+
+.img-ampliavel { cursor: zoom-in; }
+.lightbox-foto { position: fixed; inset: 0; background: rgba(0,0,0,.88); z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
+.lightbox-foto img { max-width: 96vw; max-height: 84vh; object-fit: contain; border-radius: 10px; background: #fff; }
+.lightbox-fechar { position: absolute; top: 12px; right: 16px; background: #fff; border: none; border-radius: 50%; width: 40px; height: 40px; font-size: 24px; font-weight: 800; cursor: pointer; }
+.lightbox-legenda { color: #fff; margin-top: 10px; text-align: center; font-size: 15px; }
