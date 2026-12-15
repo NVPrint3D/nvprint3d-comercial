@@ -1174,6 +1174,135 @@ function atualizarCardImagensAjustes() {
   const semFoto = u.produtos.filter(p => !(p.fotos && p.fotos.length)).length;
   el.textContent = n + ' produto(s) com imagem automática/da internet · ' + semFoto + ' sem foto.';
 }
+/* ---------- pasta de imagens (ideia do Marco) ----------
+   Arquivo nomeado pelo código de barras (789....jpg) ou pelo nome do
+   produto (caneta cis azul.jpg). Casa, mostra PRÉVIA e só aplica após
+   confirmação. Só produto sem foto ou só com foto da internet recebe;
+   foto manual (data:) nunca é trocada. Redimensiona p/ 900px (reduzirImagem). */
+function normalizarNomeImagem(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+}
+function tokensNomeImagem(s) {
+  const parar = new Set(['de','da','do','com','sem','para','cx','pct','un','und','c','pote','conj','ct','sort','sortidas','cores']);
+  return normalizarNomeImagem(s).split(' ').filter(w => w && !parar.has(w) && !/^\d+$/.test(w));
+}
+function codigoArquivoImagem(nomeArquivo) {
+  const base = String(nomeArquivo || '').split(/[\\/]/).pop();
+  const runs = base.match(/\d{8,14}/g) || [];
+  return runs.length ? runs.sort((a, b) => b.length - a.length)[0] : '';
+}
+function produtoAceitaFotoPasta(p) {
+  return !(p.fotos || []).some(f => !fotoEhAutomatica(f)); // sem foto ou só automática
+}
+/* arquivos: [{name}] (File ou objeto de teste). Retorna grupos por produto. */
+function casarImagensPasta(arquivos, produtos) {
+  const grupos = new Map(), semCasamento = [], ignorados = [];
+  const porCodigo = new Map();
+  (produtos || []).forEach(p => {
+    const cod = String(p.codigo || '').replace(/\D/g, '');
+    if (/^\d{8,14}$/.test(cod)) { if (!porCodigo.has(cod)) porCodigo.set(cod, []); porCodigo.get(cod).push(p); }
+  });
+  for (const arq of arquivos || []) {
+    const nomeArq = String((arq && (arq.webkitRelativePath || arq.name)) || '');
+    const base = nomeArq.split(/[\\/]/).pop();
+    if (!/\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(base) && !/^image\//.test((arq && arq.type) || '')) {
+      ignorados.push({ arquivo: base, motivo: 'não é imagem' }); continue;
+    }
+    let prod = null, tipo = '';
+    const cod = codigoArquivoImagem(base);
+    if (cod && porCodigo.has(cod)) {
+      const cands = porCodigo.get(cod);
+      if (cands.length > 1) { ignorados.push({ arquivo: base, motivo: 'código de barras repetido em ' + cands.length + ' produtos — confira o cadastro' }); continue; }
+      prod = cands[0]; tipo = 'codigo';
+    } else {
+      const nomeNorm = normalizarNomeImagem(base);
+      const exatos = (produtos || []).filter(p => normalizarNomeImagem(p.nome) === nomeNorm);
+      if (exatos.length === 1) { prod = exatos[0]; tipo = 'nome'; }
+      else if (exatos.length > 1) { ignorados.push({ arquivo: base, motivo: 'nome igual em ' + exatos.length + ' produtos' }); continue; }
+      else {
+        const toks = tokensNomeImagem(base);
+        if (toks.length >= 2) {
+          let melhor = null, melhorScore = 0, segundo = 0;
+          (produtos || []).forEach(p => {
+            const pt = new Set(tokensNomeImagem(p.nome));
+            const comuns = toks.filter(t => pt.has(t)).length;
+            const score = comuns >= 2 ? comuns / Math.min(toks.length, pt.size) : 0;
+            if (score > melhorScore) { segundo = melhorScore; melhorScore = score; melhor = p; }
+            else if (score > segundo) segundo = score;
+          });
+          if (melhor && melhorScore >= 1 && melhorScore > segundo) { prod = melhor; tipo = 'nome-aproximado'; }
+        }
+      }
+    }
+    if (!prod) { semCasamento.push(base); continue; }
+    if (!produtoAceitaFotoPasta(prod)) { ignorados.push({ arquivo: base, motivo: '"' + prod.nome + '" já tem foto sua — não troco' }); continue; }
+    if (!grupos.has(prod.id)) grupos.set(prod.id, { produtoId: prod.id, nome: prod.nome, tipo, substituiAutomatica: (prod.fotos || []).length > 0, arquivos: [] });
+    const g = grupos.get(prod.id);
+    if (tipo === 'codigo') g.tipo = 'codigo';
+    g.arquivos.push(arq);
+  }
+  return { grupos: [...grupos.values()], semCasamento, ignorados };
+}
+/* Aplica dataURLs já redimensionadas. Nunca toca foto manual. */
+function aplicarImagensPasta(u, itens) { // itens: [{produtoId, dataUrls:[...]}]
+  let aplicados = 0, fotos = 0;
+  for (const it of itens || []) {
+    const p = (u.produtos || []).find(x => x.id === it.produtoId);
+    if (!p || !produtoAceitaFotoPasta(p)) continue;
+    const urls = (it.dataUrls || []).filter(x => /^data:image\//.test(x || ''));
+    if (!urls.length) continue;
+    const teto = Math.max(1, limiteFotos(u) === Infinity ? 10 : limiteFotos(u));
+    p.fotos = urls.slice(0, teto);
+    delete p.fotoFonte; delete p.fotoBuscaTentadaEm;
+    p.fotoPastaEm = new Date().toISOString();
+    aplicados++; fotos += p.fotos.length;
+  }
+  return { aplicados, fotos };
+}
+let previaPastaImagens = null;
+async function selecionarImagensPasta(fileList) {
+  const u = usuarioAtual(); const el = $('msgImagensAjustes'); if (!u || !el) return;
+  const arquivos = [...(fileList || [])];
+  if (!arquivos.length) return;
+  const r = casarImagensPasta(arquivos, u.produtos);
+  previaPastaImagens = r;
+  const rotulo = { 'codigo': '✅ código de barras exato', 'nome': '✅ nome igual ao produto', 'nome-aproximado': '⚠ nome parecido — confira a foto' };
+  const linha = (g, i) => `<div class="produto"><div class="info">
+      <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-pasta-grupo="${i}" ${g.tipo === 'nome-aproximado' ? '' : 'checked'} style="margin-top:4px">
+      <span><strong>${esc(g.nome)}</strong><div class="meta">${rotulo[g.tipo]}${g.substituiAutomatica ? ' · substitui a foto da internet' : ''} · ${g.arquivos.length} arquivo(s)</div></span></label>
+      <div class="linha" style="flex-wrap:wrap;gap:8px;margin-top:6px">${g.arquivos.map(a => `<span style="text-align:center"><img src="${URL.createObjectURL(a)}" alt="" class="img-ampliavel" data-ampliar="${esc(g.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br><span class="meta">${esc(String(a.name || '').split(/[\\/]/).pop())}</span></span>`).join('')}</div>
+    </div></div>`;
+  el.innerHTML = `<div class="card" style="margin:10px 0"><strong>📁 Prévia da pasta de imagens — confira antes de aplicar</strong>
+    <p class="sub">${arquivos.length} arquivo(s) · ${r.grupos.length} produto(s) casado(s) · ${r.semCasamento.length} sem casamento · ${r.ignorados.length} ignorado(s). Toque na foto para ver maior. Desmarque o que estiver errado; nome parecido já vem desmarcado.</p>
+    ${r.grupos.length ? `<p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="btnAplicarPastaImagens">✅ Aplicar imagens marcadas</button><button class="btn sec" id="btnCancelarPastaImagens">Cancelar</button></p><div>${r.grupos.map(linha).join('')}</div>` : '<p class="sub">Nenhum arquivo casou. Nomeie pelo código de barras (ex.: 7891234567890.jpg) ou pelo nome exato do produto e tente de novo.</p>'}
+    ${r.semCasamento.length ? `<p class="sub"><strong>Sem casamento</strong> (renomeie pelo código de barras ou nome do produto): ${r.semCasamento.slice(0, 20).map(esc).join(' · ')}${r.semCasamento.length > 20 ? ' · …e mais ' + (r.semCasamento.length - 20) : ''}</p>` : ''}
+    ${r.ignorados.length ? `<p class="sub"><strong>Ignorados:</strong> ${r.ignorados.slice(0, 20).map(x => esc(x.arquivo) + ' (' + esc(x.motivo) + ')').join(' · ')}</p>` : ''}
+    </div>`;
+  const bc = $('btnCancelarPastaImagens'); if (bc) bc.onclick = () => { previaPastaImagens = null; el.innerHTML = ''; };
+  const ba = $('btnAplicarPastaImagens'); if (ba) ba.onclick = aplicarPreviaPastaImagens;
+}
+async function aplicarPreviaPastaImagens() {
+  const u = usuarioAtual(); const el = $('msgImagensAjustes');
+  if (!u || !el || !previaPastaImagens) return;
+  const marcados = [...el.querySelectorAll('[data-pasta-grupo]:checked')].map(c => previaPastaImagens.grupos[+c.dataset.pastaGrupo]).filter(Boolean);
+  if (!marcados.length) return alert('Nenhum produto marcado. Marque os que estão certos ou toque em Cancelar.');
+  const totalArq = marcados.reduce((s, g) => s + g.arquivos.length, 0);
+  const itens = []; let feitos = 0, falhas = 0;
+  for (const g of marcados) {
+    const dataUrls = [];
+    for (const arq of g.arquivos) {
+      el.querySelector('#btnAplicarPastaImagens').textContent = 'Redimensionando… ' + (++feitos) + '/' + totalArq;
+      const d = await reduzirImagem(arq, 900);
+      if (d) dataUrls.push(d); else falhas++;
+    }
+    if (dataUrls.length) itens.push({ produtoId: g.produtoId, dataUrls });
+  }
+  const r = aplicarImagensPasta(u, itens);
+  previaPastaImagens = null;
+  salvarDB(); renderizarCatalogo(); atualizarCardImagensAjustes();
+  el.innerHTML = '<div class="ok">📁 Pronto: ' + r.fotos + ' imagem(ns) aplicada(s) em ' + r.aplicados + ' produto(s), redimensionadas no aparelho.' + (falhas ? ' ' + falhas + ' arquivo(s) não abriram (formato não suportado, ex.: HEIC — converta para JPG).' : '') + ' Foto sua nunca é trocada por esta função.</div>';
+}
 function garantirNfe(u) { if (!Array.isArray(u.nfeImportadas)) u.nfeImportadas = []; if (!('ultimaImportacaoNfe' in u)) u.ultimaImportacaoNfe = null; return u; }
 function botoesNfeHTML(u) {
   garantirNfe(u);
@@ -1931,6 +2060,10 @@ function ligarEventos() {
   $('btnImportarNfe').onclick = () => mostrarAba('nfe');
   const bRemImg = $('btnRemoverImagensAjustes'); if (bRemImg) bRemImg.onclick = acaoRemoverImagensAutomaticas;
   const bBusImg = $('btnBuscarImagensAjustes'); if (bBusImg) bBusImg.onclick = () => buscarImagensImportados($('msgImagensAjustes'));
+  const bPasta = $('btnPastaImagens'); if (bPasta) bPasta.onclick = () => $('inputPastaImagens').click();
+  const bArqImg = $('btnArquivosImagens'); if (bArqImg) bArqImg.onclick = () => $('inputArquivosImagens').click();
+  const inpPasta = $('inputPastaImagens'); if (inpPasta) inpPasta.onchange = e => { selecionarImagensPasta(e.target.files); e.target.value = ''; };
+  const inpArqImg = $('inputArquivosImagens'); if (inpArqImg) inpArqImg.onchange = e => { selecionarImagensPasta(e.target.files); e.target.value = ''; };
   $('btnVoltarNfe').onclick = () => mostrarAba('ajustes');
   $('inputNfe').onchange = e => { if (e.target.files.length) importarNfe(e.target.files); };
   $('btnCalcular').onclick = mostrarCalculo;

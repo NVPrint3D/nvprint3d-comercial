@@ -342,6 +342,13 @@
         <h2>Imagens dos produtos</h2>
         <p class="sub" id="qtdImagensAutomaticas">—</p>
         <p class="sub">A busca <strong>não roda sozinha</strong> e foto por nome nunca entra sem você conferir: o botão abaixo procura candidatas (código de barras exato = confiável; nome = ilustrativa) e você aplica uma a uma. Toque numa foto do catálogo para ver maior.</p>
+        <p class="sub"><strong>📁 Pasta de imagens (recomendado):</strong> junte as fotos numa pasta e nomeie cada arquivo pelo <strong>código de barras</strong> do produto (ex.: <code>7891234567890.jpg</code>) ou pelo <strong>nome do produto</strong> (ex.: <code>caneta cis azul.jpg</code>). O app casa arquivo ↔ produto e mostra a <strong>prévia para você confirmar</strong> — nada entra sozinho, só produto sem foto (ou só com foto da internet) recebe, e foto tirada por você nunca é trocada. As imagens são redimensionadas no aparelho antes de salvar. No PC dá para escolher a pasta inteira; no celular, escolha os arquivos. <strong>Pasta oficial:</strong> <code>M:\NVPrint3D\Fotos-Produtos\entrada</code> — jogue as fotos lá com qualquer nome e avise o Muse, que compara, renomeia pelo código de barras e deixa em <code>prontas</code> para você selecionar aqui.</p>
+        <div class="linha" style="flex-wrap:wrap;gap:8px">
+          <button class="btn" id="btnPastaImagens">📁 Escolher pasta de imagens</button>
+          <button class="btn sec" id="btnArquivosImagens">🖼 Escolher arquivos de imagens</button>
+          <input type="file" id="inputPastaImagens" accept="image/*" webkitdirectory multiple class="escondido">
+          <input type="file" id="inputArquivosImagens" accept="image/*" multiple class="escondido">
+        </div>
         <div class="linha" style="flex-wrap:wrap;gap:8px">
           <button class="btn sec" id="btnBuscarImagensAjustes">🖼 Buscar imagens e revisar</button>
           <button class="btn perigo" id="btnRemoverImagensAjustes">🧹 Remover imagens automáticas</button>
