@@ -50,7 +50,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
   };
 }
 function novoProduto(d) {
-  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
+  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
 }
 
 /* ---------- autenticação ---------- */
@@ -1211,11 +1211,20 @@ function casarImagensPasta(arquivos, produtos) {
     }
     let prod = null, tipo = '';
     const cod = codigoArquivoImagem(base);
-    if (cod && porCodigo.has(cod)) {
+    const codFornArq = (base.match(/\d{4,7}/g) || []).sort((a,b)=>b.length-a.length)[0] || '';
+    if (!cod && codFornArq) {
+      const candsF = (produtos || []).filter(p => {
+        const cf = String(p.codigoFornecedor || ((p.descricao || '').match(/cód\. fornecedor\s*(\S+)/) || [])[1] || '').replace(/\D/g,'');
+        return cf && cf.replace(/^0+/,'') === codFornArq.replace(/^0+/,'');
+      });
+      if (candsF.length === 1) { prod = candsF[0]; tipo = 'fornecedor'; }
+      else if (candsF.length > 1) { ignorados.push({ arquivo: base, motivo: 'código do fornecedor repetido em ' + candsF.length + ' produtos' }); continue; }
+    }
+    if (!prod && cod && porCodigo.has(cod)) {
       const cands = porCodigo.get(cod);
       if (cands.length > 1) { ignorados.push({ arquivo: base, motivo: 'código de barras repetido em ' + cands.length + ' produtos — confira o cadastro' }); continue; }
       prod = cands[0]; tipo = 'codigo';
-    } else {
+    } else if (!prod) {
       const nomeNorm = normalizarNomeImagem(base);
       const exatos = (produtos || []).filter(p => normalizarNomeImagem(p.nome) === nomeNorm);
       if (exatos.length === 1) { prod = exatos[0]; tipo = 'nome'; }
@@ -1267,7 +1276,7 @@ async function selecionarImagensPasta(fileList) {
   if (!arquivos.length) return;
   const r = casarImagensPasta(arquivos, u.produtos);
   previaPastaImagens = r;
-  const rotulo = { 'codigo': '✅ código de barras exato', 'nome': '✅ nome igual ao produto', 'nome-aproximado': '⚠ nome parecido — confira a foto' };
+  const rotulo = { 'codigo': '✅ código de barras exato', 'nome': '✅ nome igual ao produto', 'nome-aproximado': '⚠ nome parecido — confira a foto', 'fornecedor': '✅ código do fornecedor (ex.: Reval)' };
   const linha = (g, i) => `<div class="produto"><div class="info">
       <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-pasta-grupo="${i}" ${g.tipo === 'nome-aproximado' ? '' : 'checked'} style="margin-top:4px">
       <span><strong>${esc(g.nome)}</strong><div class="meta">${rotulo[g.tipo]}${g.substituiAutomatica ? ' · substitui a foto da internet' : ''} · ${g.arquivos.length} arquivo(s)</div></span></label>
@@ -1453,7 +1462,7 @@ async function importarNfe(arquivos) {
         || (!it.codigo ? u.produtos.find(x => (x.nome || '').trim().toUpperCase() === (it.nome || '').trim().toUpperCase() && (x.fornecedor || '') === (it.fornecedor || '')) : null);
       if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); ex.estoque += qtd; ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote) ex.precoPacote = precoPacote; ex.preco = precoVenda; ex.categoria = detectarCategoria(it.nome); somados++; continue; }
       if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
-      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, fornecedor: it.fornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
+      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
       u.produtos.push(novo); movimentos.push({ produtoId: novo.id, qtd, criado: true }); novos++;
     }
     const registro = notasValidas.map(n => ({ chave: n.chave, numero: n.numero, fornecedor: n.fornecedor, total: n.total, em: new Date().toISOString() }));
