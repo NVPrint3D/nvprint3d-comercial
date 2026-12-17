@@ -9,6 +9,17 @@ const BRL = v => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency:
 const hojeISO = () => new Date().toISOString().slice(0, 10);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+/* URL de foto segura p/ entrar em src="...": foto vem de backup importado,
+   Drive e API de imagem (dado não confiável). Só http(s), data:image e blob;
+   qualquer outro esquema (javascript:, data:text/html...) vira vazio, e o
+   resultado ainda passa por esc() p/ aspas não quebrarem o atributo. */
+function urlFotoSegura(u) {
+  const s = String(u ?? '').trim();
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(s)) return esc(s);
+  if (/^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(s)) return esc(s);
+  if (/^blob:[^\s"'<>]+$/i.test(s)) return esc(s);
+  return '';
+}
 function mostrarMsg(el, texto, tipo) {
   if (!el) return;
   el.innerHTML = texto ? `<div class="${tipo || 'aviso'}">${esc(texto)}</div>` : '';
@@ -303,7 +314,7 @@ function abrirImagemGrande(src, legenda) {
   const fundo = document.createElement('div');
   fundo.id = 'lightboxFoto'; fundo.className = 'lightbox-foto';
   fundo.innerHTML = '<button class="lightbox-fechar" aria-label="Fechar">×</button>' +
-    '<img src="' + String(src).replace(/"/g, '&quot;') + '" alt="">' +
+    '<img src="' + urlFotoSegura(src) + '" alt="">' +
     (legenda ? '<div class="lightbox-legenda">' + esc(legenda) + '</div>' : '');
   fundo.onclick = fecharImagemGrande;
   document.body.appendChild(fundo);
@@ -314,7 +325,7 @@ function fecharImagemGrande() {
 }
 function imgAmpliavel(p) {
   const f = fotoPrincipal(p);
-  return f ? `<img src="${f}" alt="" class="img-ampliavel" data-ampliar="${esc(p.nome)}" title="Toque para ver maior">`
+  return f ? `<img src="${urlFotoSegura(f)}" alt="" class="img-ampliavel" data-ampliar="${esc(p.nome)}" title="Toque para ver maior">`
            : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>';
 }
 /* Estoque mínimo (padrão dos gerenciadores: Bling/Conta Azul/Kyte avisam
@@ -691,7 +702,7 @@ function renderizarGaleriaForm() {
   const g = $('galeriaProduto');
   g.innerHTML = fotosTemporarias.map((f, i) => `
     <div class="foto ${i === 0 ? 'principal' : ''}">
-      <img src="${f}" alt="Foto ${i + 1}" class="img-ampliavel" data-ampliar="Foto ${i + 1}" title="Toque para ver maior">
+      <img src="${urlFotoSegura(f)}" alt="Foto ${i + 1}" class="img-ampliavel" data-ampliar="Foto ${i + 1}" title="Toque para ver maior">
       <button class="x" data-remover-foto="${i}" title="Remover">×</button>
       <button class="estrela" data-principal-foto="${i}" title="Tornar principal">${i === 0 ? '★' : '☆'}</button>
     </div>`).join('');
@@ -793,7 +804,7 @@ async function buscarPorFoto(arquivo) {
   resultados.sort((a, b) => b.sim - a.sim);
   el.innerHTML = '<h2>Resultados da busca por foto</h2>' + resultados.slice(0, 5).map(r => `
     <div class="produto">
-      ${fotoPrincipal(r.p) ? `<img src="${fotoPrincipal(r.p)}" alt="">` : ''}
+      ${fotoPrincipal(r.p) ? `<img src="${urlFotoSegura(fotoPrincipal(r.p))}" alt="">` : ''}
       <div class="info"><strong>${esc(r.p.nome)}</strong>
         <div class="preco">${BRL(r.p.preco)}</div>
         <div class="meta">Similaridade: ${r.sim}% · Estoque: ${r.p.estoque} · ${esc(r.p.categoria || '')}</div>
@@ -936,25 +947,25 @@ function parseDanfeTexto(texto) {
            numero, emissao: '', fornecedor, total: itens.reduce((a, i) => a + i.total, 0), itens, viaPdf: true };
 }
 let pdfJsCarregando = null;
+/* pdf.js 4.2.67 (corrige CVE-2024-4367 das versões < 4.2.67, em que PDF
+   malicioso executava JavaScript na origem do app). A linha 4.x é módulo
+   ESM: carrega com import() dinâmico, sem <script> clássico. */
 function carregarPdfJs() {
-  if (typeof window !== 'undefined' && window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
   if (pdfJsCarregando) return pdfJsCarregando;
-  pdfJsCarregando = new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-    s.onload = () => {
-      try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; } catch (e) {}
-      resolve(window.pdfjsLib);
-    };
-    s.onerror = () => { pdfJsCarregando = null; reject(new Error('sem internet para carregar o leitor de PDF — tente de novo online, ou importe o XML.')); };
-    document.head.appendChild(s);
-  });
+  pdfJsCarregando = import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.2.67/pdf.min.mjs')
+    .then(pdfjsLib => {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.2.67/pdf.worker.min.mjs';
+      return pdfjsLib;
+    })
+    .catch(() => { pdfJsCarregando = null; throw new Error('sem internet para carregar o leitor de PDF — tente de novo online, ou importe o XML.'); });
   return pdfJsCarregando;
 }
 async function parseNfePdf(arquivo) {
   const pdfjs = await carregarPdfJs();
   const dados = new Uint8Array(await arquivo.arrayBuffer());
-  const pdf = await pdfjs.getDocument({ data: dados }).promise;
+  const pdf = await pdfjs.getDocument({ data: dados, isEvalSupported: false,
+    standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.2.67/standard_fonts/',
+    cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.2.67/cmaps/', cMapPacked: true }).promise;
   // 1) XML anexado ao PDF (raro, mas é o caminho exato)
   try {
     const anexos = await pdf.getAttachments();
@@ -1125,7 +1136,7 @@ function htmlRevisaoImagens(comEan, soNome, semNada) {
   const linha = pr => `<div class="produto"><div class="info"><strong>${esc(pr.nome)}</strong>
       <div class="meta">${pr.candidatas[0].tipo === 'ean' ? '✅ Código de barras exato — confira e aplique' : '⚠ Só busca por nome (ilustrativa) — só use se for MESMO este produto'}</div>
       <div class="linha" style="flex-wrap:wrap;gap:8px;margin-top:6px">${pr.candidatas.map((c, ci) => `
-        <span style="text-align:center"><img src="${c.url}" alt="" class="img-ampliavel" data-ampliar="${esc(pr.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br>
+        <span style="text-align:center"><img src="${urlFotoSegura(c.url)}" alt="" class="img-ampliavel" data-ampliar="${esc(pr.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br>
         <button class="btn sec peq" data-usar-imagem="${pr.produtoId}:${ci}">Usar esta</button></span>`).join('')}
       </div></div></div>`;
   return `<div class="card" style="margin:10px 0"><strong>🖼 Revisar imagens antes de aplicar</strong>
@@ -1280,7 +1291,7 @@ async function selecionarImagensPasta(fileList) {
   const linha = (g, i) => `<div class="produto"><div class="info">
       <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-pasta-grupo="${i}" ${g.tipo === 'nome-aproximado' ? '' : 'checked'} style="margin-top:4px">
       <span><strong>${esc(g.nome)}</strong><div class="meta">${rotulo[g.tipo]}${g.substituiAutomatica ? ' · substitui a foto da internet' : ''} · ${g.arquivos.length} arquivo(s)</div></span></label>
-      <div class="linha" style="flex-wrap:wrap;gap:8px;margin-top:6px">${g.arquivos.map(a => `<span style="text-align:center"><img src="${URL.createObjectURL(a)}" alt="" class="img-ampliavel" data-ampliar="${esc(g.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br><span class="meta">${esc(String(a.name || '').split(/[\\/]/).pop())}</span></span>`).join('')}</div>
+      <div class="linha" style="flex-wrap:wrap;gap:8px;margin-top:6px">${g.arquivos.map(a => `<span style="text-align:center"><img src="${urlFotoSegura(URL.createObjectURL(a))}" alt="" class="img-ampliavel" data-ampliar="${esc(g.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br><span class="meta">${esc(String(a.name || '').split(/[\\/]/).pop())}</span></span>`).join('')}</div>
     </div></div>`;
   el.innerHTML = `<div class="card" style="margin:10px 0"><strong>📁 Prévia da pasta de imagens — confira antes de aplicar</strong>
     <p class="sub">${arquivos.length} arquivo(s) · ${r.grupos.length} produto(s) casado(s) · ${r.semCasamento.length} sem casamento · ${r.ignorados.length} ignorado(s). Toque na foto para ver maior. Desmarque o que estiver errado; nome parecido já vem desmarcado.</p>
