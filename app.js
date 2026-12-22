@@ -2030,8 +2030,15 @@ function renderizarOrcamentos() {
   });
 }
 /* ---------- contas a pagar ---------- */
+function situacaoConta(c) {
+  if (!c) return 'confirmada';
+  if (c.pago || c.situacao === 'paga') return 'paga';
+  return c.situacao === 'a-confirmar' ? 'a-confirmar' : 'confirmada';
+}
+function contaAConfirmar(c) { return situacaoConta(c) === 'a-confirmar'; }
 function statusConta(c, hoje) {
-  if (c.pago) return 'pago';
+  if (situacaoConta(c) === 'paga') return 'pago';
+  if (contaAConfirmar(c)) return 'a-confirmar';
   return c.vencimento && c.vencimento < (hoje || hojeISO()) ? 'vencida' : 'pendente';
 }
 function adicionarContaPagar(dados) {
@@ -2042,15 +2049,37 @@ function adicionarContaPagar(dados) {
   if (!fornecedor) return { erro: 'Informe o fornecedor ou nome da conta.' };
   if (!(valor > 0)) return { erro: 'Informe um valor maior que zero.' };
   if (!dados.vencimento) return { erro: 'Informe a data de vencimento.' };
-  const conta = { id: uid(), fornecedor, descricao: String(dados.descricao || '').trim().slice(0, 200), valor, vencimento: dados.vencimento, pago: false, pagoEm: null, criadoEm: hojeISO(), ...carimboOperador(u), baixaOperadorId: null, baixaOperadorNome: null };
+  const situacao = ['a-confirmar', 'confirmada', 'paga'].includes(dados.situacao) ? dados.situacao : 'confirmada';
+  const carimbo = carimboOperador(u);
+  const conta = { id: uid(), fornecedor, descricao: String(dados.descricao || '').trim().slice(0, 200), valor, vencimento: dados.vencimento, situacao, pago: situacao === 'paga', pagoEm: situacao === 'paga' ? hojeISO() : null, criadoEm: hojeISO(), ...carimbo, baixaOperadorId: situacao === 'paga' ? carimbo.operadorId : null, baixaOperadorNome: situacao === 'paga' ? carimbo.operadorNome : null, confirmacaoOperadorId: situacao === 'confirmada' ? carimbo.operadorId : null, confirmacaoOperadorNome: situacao === 'confirmada' ? carimbo.operadorNome : null, confirmadaEm: situacao === 'confirmada' ? hojeISO() : null };
   contasPagarDe(u).push(conta);
   salvarDB();
   return { conta };
+}
+function confirmarContaPagar(id) {
+  const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
+  if (!c || c.pago) return null;
+  c.situacao = 'confirmada'; c.confirmadaEm = hojeISO();
+  const carimbo = carimboOperador(u);
+  c.confirmacaoOperadorId = carimbo.operadorId; c.confirmacaoOperadorNome = carimbo.operadorNome;
+  salvarDB(); renderizarContas();
+  return c;
+}
+function alterarSituacaoConta(id, situacao) {
+  const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
+  if (!c || !['a-confirmar', 'confirmada', 'paga'].includes(situacao)) return null;
+  if (situacao === 'confirmada') return confirmarContaPagar(id);
+  if (situacao === 'paga') { if (!c.pago) return alternarContaPaga(id); return c; }
+  c.situacao = 'a-confirmar'; c.pago = false; c.pagoEm = null;
+  c.baixaOperadorId = null; c.baixaOperadorNome = null;
+  salvarDB(); renderizarContas();
+  return c;
 }
 function alternarContaPaga(id) {
   const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
   if (!c) return null;
   c.pago = !c.pago; c.pagoEm = c.pago ? hojeISO() : null;
+  c.situacao = c.pago ? 'paga' : 'confirmada';
   const carimboBaixa = c.pago ? carimboOperador(u) : { operadorId: null, operadorNome: null };
   c.baixaOperadorId = carimboBaixa.operadorId; c.baixaOperadorNome = carimboBaixa.operadorNome;
   salvarDB(); renderizarContas();
@@ -2065,35 +2094,50 @@ function resumoContasPagar(u, hoje) {
   const ref = hoje || hojeISO(), mes = ref.slice(0, 7);
   const contas = contasPagarDe(u);
   const soma = lista => Math.round(lista.reduce((s, c) => s + (c.valor || 0), 0) * 100) / 100;
-  const pendentes = contas.filter(c => !c.pago);
+  const pendentes = contas.filter(c => situacaoConta(c) === 'confirmada');
+  const aConfirmar = contas.filter(c => contaAConfirmar(c));
   const vencidas = pendentes.filter(c => statusConta(c, ref) === 'vencida');
   const vencemMes = pendentes.filter(c => (c.vencimento || '').slice(0, 7) === mes);
-  return { pendente: soma(pendentes), qtdPendente: pendentes.length, vencido: soma(vencidas), qtdVencido: vencidas.length, mes: soma(vencemMes), qtdMes: vencemMes.length };
+  return { pendente: soma(pendentes), qtdPendente: pendentes.length, vencido: soma(vencidas), qtdVencido: vencidas.length, mes: soma(vencemMes), qtdMes: vencemMes.length, aConfirmar: soma(aConfirmar), qtdAConfirmar: aConfirmar.length };
 }
 function renderizarContas() {
   const u = usuarioAtual(); if (!u) return;
+  const filtroEl = $('filtroContas');
+  if (filtroEl && !filtroEl.dataset.ligado) { filtroEl.dataset.ligado = '1'; filtroEl.addEventListener('change', renderizarContas); }
   if ($('contaVencimento') && !$('contaVencimento').value) $('contaVencimento').value = hojeISO();
   const r = resumoContasPagar(u);
   const resumo = $('resumoContas');
   if (resumo) resumo.innerHTML = `<div class="grid2">
     <div class="card"><strong>A pagar (pendente)</strong><div class="preco">${BRL(r.pendente)}</div><div class="meta">${r.qtdPendente} conta(s)</div></div>
     <div class="card"><strong>Vencidas</strong><div class="preco ${r.qtdVencido ? 'estoque-baixo' : ''}">${BRL(r.vencido)}</div><div class="meta">${r.qtdVencido} conta(s)${r.qtdVencido ? ' — ⚠ pague ou renegocie' : ''}</div></div>
-    <div class="card"><strong>Vencem este mês</strong><div class="preco">${BRL(r.mes)}</div><div class="meta">${r.qtdMes} conta(s) pendente(s)</div></div>
+    <div class="card"><strong>Vencem este mês</strong><div class="preco">${BRL(r.mes)}</div><div class="meta">${r.qtdMes} conta(s) confirmada(s)</div></div>
+    <div class="card"><strong>❓ A confirmar</strong><div class="preco">${BRL(r.aConfirmar)}</div><div class="meta">${r.qtdAConfirmar} conta(s) aguardando confirmação — fora dos totais e do fluxo previsto</div></div>
   </div>`;
   const el = $('listaContas'); if (!el) return;
-  const lista = contasPagarDe(u).slice().sort((a, b) => (a.pago - b.pago) || String(a.vencimento).localeCompare(String(b.vencimento)));
+  const filtro = (($('filtroContas') || {}).value) || '';
+  const ordemSituacao = c => contaAConfirmar(c) ? 0 : (situacaoConta(c) === 'confirmada' ? 1 : 2);
+  const lista = contasPagarDe(u).filter(c => !filtro || situacaoConta(c) === filtro)
+    .slice().sort((a, b) => (ordemSituacao(a) - ordemSituacao(b)) || String(a.vencimento).localeCompare(String(b.vencimento)));
   el.innerHTML = lista.length ? lista.map(c => {
     const st = statusConta(c);
     return `<div class="produto"><div class="info">
-      <strong>${esc(c.fornecedor)}</strong> <span class="badge ${st}">${st === 'pago' ? 'Pago' : st === 'vencida' ? '⚠ Vencida' : 'Pendente'}</span>
-      <div class="meta">Vencimento: ${formatarDataBR(c.vencimento)}${c.descricao ? ' · ' + esc(c.descricao) : ''}${c.pago && c.pagoEm ? ' · pago em ' + formatarDataBR(c.pagoEm) : ''}</div>
+      <strong>${esc(c.fornecedor)}</strong> <span class="badge ${st}">${st === 'pago' ? 'Pago' : st === 'a-confirmar' ? '❓ A confirmar' : st === 'vencida' ? '⚠ Vencida' : 'Confirmada'}</span>
+      <div class="meta">Vencimento: ${formatarDataBR(c.vencimento)}${c.descricao ? ' · ' + esc(c.descricao) : ''}${c.pago && c.pagoEm ? ' · pago em ' + formatarDataBR(c.pagoEm) : ''}${contaAConfirmar(c) ? ' · <strong>conta a confirmar</strong>: ainda não confirmada, fora do fluxo previsto até confirmar' : ''}${c.confirmacaoOperadorNome && situacaoConta(c) === 'confirmada' ? ' · confirmada por ' + esc(c.confirmacaoOperadorNome) : ''}</div>
       </div>
       <div class="preco">${BRL(c.valor)}</div>
       <div class="linha" style="flex-wrap:wrap;gap:4px">
-        <button class="btn ${c.pago ? 'sec' : ''} peq" data-conta-pagar="${c.id}">${c.pago ? 'Desmarcar pago' : 'Marcar pago'}</button>
+        ${contaAConfirmar(c) ? `<button class="btn peq" data-conta-confirmar="${c.id}">✔ Confirmar conta</button>` : ''}
+        <button class="btn ${c.pago || contaAConfirmar(c) ? 'sec' : ''} peq" data-conta-pagar="${c.id}">${c.pago ? 'Desmarcar pago' : 'Marcar pago'}</button>
+        <label style="margin:0">Situação <select data-conta-situacao="${c.id}" style="width:auto">
+          <option value="a-confirmar" ${situacaoConta(c) === 'a-confirmar' ? 'selected' : ''}>A confirmar</option>
+          <option value="confirmada" ${situacaoConta(c) === 'confirmada' ? 'selected' : ''}>Confirmada</option>
+          <option value="paga" ${situacaoConta(c) === 'paga' ? 'selected' : ''}>Paga</option>
+        </select></label>
         <button class="btn sec peq" data-conta-excluir="${c.id}">Excluir</button>
       </div></div>`;
-  }).join('') : '<p class="sub">Nenhuma conta cadastrada ainda.</p>';
+  }).join('') : '<p class="sub">Nenhuma conta neste filtro.</p>';
+  el.querySelectorAll('[data-conta-confirmar]').forEach(b => b.onclick = () => confirmarContaPagar(b.dataset.contaConfirmar));
+  el.querySelectorAll('[data-conta-situacao]').forEach(sel => sel.onchange = () => alterarSituacaoConta(sel.dataset.contaSituacao, sel.value));
   el.querySelectorAll('[data-conta-pagar]').forEach(b => b.onclick = () => alternarContaPaga(b.dataset.contaPagar));
   el.querySelectorAll('[data-conta-excluir]').forEach(b => b.onclick = () => { if (confirm('Excluir esta conta?')) excluirContaPagar(b.dataset.contaExcluir); });
   renderizarReceber();
@@ -2411,10 +2455,12 @@ function fluxoPrevisto(u, hoje, dias) {
   const ref = hoje || hojeISO();
   const limite = somarDiasISO(ref, dias == null ? 30 : dias);
   const receberLista = fiadosAbertos(u).filter(v => vencimentoFiado(v) <= limite);
-  const pagarLista = contasPagarDe(u).filter(c => !c.pago && c.vencimento && c.vencimento <= limite);
+  const pagarLista = contasPagarDe(u).filter(c => situacaoConta(c) === 'confirmada' && c.vencimento && c.vencimento <= limite);
+  const aConfirmarLista = contasPagarDe(u).filter(c => contaAConfirmar(c) && c.vencimento && c.vencimento <= limite);
   const receber = Math.round(receberLista.reduce((s, v) => s + saldoFiado(v), 0) * 100) / 100;
   const pagar = Math.round(pagarLista.reduce((s, c) => s + (c.valor || 0), 0) * 100) / 100;
-  return { de: ref, ate: limite, receber, qtdReceber: receberLista.length, pagar, qtdPagar: pagarLista.length, saldo: Math.round((receber - pagar) * 100) / 100 };
+  const aConfirmar = Math.round(aConfirmarLista.reduce((s, c) => s + (c.valor || 0), 0) * 100) / 100;
+  return { de: ref, ate: limite, receber, qtdReceber: receberLista.length, pagar, qtdPagar: pagarLista.length, aConfirmar, qtdAConfirmar: aConfirmarLista.length, saldo: Math.round((receber - pagar) * 100) / 100 };
 }
 
 /* ----- 3. reposição inteligente ----- */
@@ -2495,7 +2541,8 @@ function centralPendencias(u, hoje) {
   const ref = hoje || hojeISO();
   const em7 = somarDiasISO(ref, 7);
   const vendasHoje = (u.vendas || []).filter(v => v.data === ref);
-  const contas = contasPagarDe(u).filter(c => !c.pago);
+  const contas = contasPagarDe(u).filter(c => situacaoConta(c) === 'confirmada');
+  const contasAConfirmar = contasPagarDe(u).filter(c => contaAConfirmar(c));
   const contasVencidas = contas.filter(c => c.vencimento && c.vencimento < ref);
   const contasVencendo = contas.filter(c => c.vencimento && c.vencimento >= ref && c.vencimento <= em7);
   const receber = resumoReceber(u, ref);
@@ -2506,6 +2553,7 @@ function centralPendencias(u, hoje) {
     vendasHoje: { qtd: vendasHoje.length, total: Math.round(vendasHoje.reduce((s, v) => s + (v.total || 0), 0) * 100) / 100 },
     contasVencidas: { qtd: contasVencidas.length, total: soma(contasVencidas), lista: contasVencidas },
     contasVencendo7: { qtd: contasVencendo.length, total: soma(contasVencendo), lista: contasVencendo },
+    contasAConfirmar: { qtd: contasAConfirmar.length, total: soma(contasAConfirmar), lista: contasAConfirmar },
     fiado: receber,
     repor: { qtd: reposicao.length, lista: reposicao },
     orcamentosAbertos: orcamentos.filter(o => statusOrcamento(o, ref) === 'aberto').length,
@@ -2532,13 +2580,16 @@ function renderizarInicio() {
     '<div class="grid-cards">' +
     card('Vendas de hoje', BRL(c.vendasHoje.total), c.vendasHoje.qtd + ' venda(s) hoje', 'relatorio', false) +
     card('Contas vencidas', BRL(c.contasVencidas.total), c.contasVencidas.qtd + ' conta(s) vencida(s)', 'contas', c.contasVencidas.qtd > 0) +
-    card('Contas vencendo em 7 dias', BRL(c.contasVencendo7.total), c.contasVencendo7.qtd + ' conta(s) a vencer', 'contas', false) +
+    card('Contas vencendo em 7 dias', BRL(c.contasVencendo7.total), c.contasVencendo7.qtd + ' conta(s) confirmada(s) a vencer', 'contas', false) +
+    card('❓ Contas a confirmar', BRL(c.contasAConfirmar.total), c.contasAConfirmar.qtd + ' conta(s) aguardando confirmação — fora dos vencimentos e do fluxo', 'contas', c.contasAConfirmar.qtd > 0) +
     card('Fiado em aberto', BRL(c.fiado.saldo), c.fiado.qtd + ' venda(s) · vencido ' + BRL(c.fiado.vencido), 'contas', c.fiado.qtdVencido > 0) +
     card('Produtos para repor', String(c.repor.qtd), c.repor.qtd ? 'ver lista de reposição' : 'estoque dentro do alvo', 'estoque', c.repor.qtd > 0) +
     card('Orçamentos abertos', String(c.orcamentosAbertos), c.orcamentosVencendo7 + ' vencendo em 7 dias · ' + c.orcamentosAprovados + ' aprovado(s)', 'orcamentos', false) +
     card('Orçamentos expirados', String(c.orcamentosExpirados), c.orcamentosExpirados ? 'renovar ou recusar' : 'nenhum expirado', 'orcamentos', c.orcamentosExpirados > 0) +
     card('Caixa do dia', 'Fechar', 'conferir dinheiro, Pix e cartão', 'caixa', false) +
     '</div>' +
+    (c.contasAConfirmar.lista.length ? '<div class="card"><h2>❓ Contas a confirmar</h2><p class="sub">Surgiram para pagar, mas ainda não foram confirmadas. Confirme na aba Contas para entrarem nos vencimentos e no fluxo previsto.</p><ul class="lista-simples">' +
+      c.contasAConfirmar.lista.slice(0, 5).map(x => '<li>' + esc(x.fornecedor) + ' — ' + BRL(x.valor) + ' · vencimento ' + formatarDataBR(x.vencimento) + '</li>').join('') + '</ul></div>' : '') +
     (c.contasVencidas.lista.length ? '<div class="card"><h2>Contas vencidas</h2><ul class="lista-simples">' +
       c.contasVencidas.lista.slice(0, 5).map(x => '<li>' + esc(x.fornecedor) + ' — ' + BRL(x.valor) + ' · venceu ' + formatarDataBR(x.vencimento) + '</li>').join('') + '</ul></div>' : '') +
     (c.repor.lista.length ? '<div class="card"><h2>Repor primeiro</h2><ul class="lista-simples">' +
@@ -2636,7 +2687,8 @@ function renderizarFluxoPrevisto() {
   const f = fluxoPrevisto(u, hojeISO(), 30);
   el.innerHTML = '<div class="grid-cards">' +
     '<div class="card"><strong>A receber (fiado)</strong><div class="numero" style="font-size:22px;font-weight:800;color:var(--teal)">' + BRL(f.receber) + '</div><div class="meta">' + f.qtdReceber + ' venda(s) vencendo até ' + formatarDataBR(f.ate) + ' (inclui vencido)</div></div>' +
-    '<div class="card"><strong>A pagar</strong><div class="numero" style="font-size:22px;font-weight:800;color:var(--perigo)">' + BRL(f.pagar) + '</div><div class="meta">' + f.qtdPagar + ' conta(s) vencendo até ' + formatarDataBR(f.ate) + ' (inclui vencida)</div></div>' +
+    '<div class="card"><strong>A pagar (confirmadas)</strong><div class="numero" style="font-size:22px;font-weight:800;color:var(--perigo)">' + BRL(f.pagar) + '</div><div class="meta">' + f.qtdPagar + ' conta(s) confirmada(s) vencendo até ' + formatarDataBR(f.ate) + ' (inclui vencida)</div></div>' +
+    '<div class="card"><strong>❓ A confirmar (fora do fluxo)</strong><div class="numero" style="font-size:22px;font-weight:800">' + BRL(f.aConfirmar || 0) + '</div><div class="meta">' + (f.qtdAConfirmar || 0) + ' conta(s) a confirmar até ' + formatarDataBR(f.ate) + ' — só entra no saldo depois de confirmar</div></div>' +
     '<div class="card"><strong>Saldo previsto</strong><div class="numero" style="font-size:22px;font-weight:800;color:' + (f.saldo >= 0 ? 'var(--teal)' : 'var(--perigo)') + '">' + BRL(f.saldo) + '</div><div class="meta">receber − pagar nos próximos 30 dias</div></div>' +
     '</div>';
 }
@@ -3499,9 +3551,10 @@ function ligarEventos() {
   };
   const bContaAdd = $('btnAdicionarConta');
   if (bContaAdd) bContaAdd.onclick = () => {
-    const r = adicionarContaPagar({ fornecedor: $('contaFornecedor').value, valor: $('contaValor').value, vencimento: $('contaVencimento').value, descricao: $('contaDescricao').value });
+    const r = adicionarContaPagar({ fornecedor: $('contaFornecedor').value, valor: $('contaValor').value, vencimento: $('contaVencimento').value, descricao: $('contaDescricao').value, situacao: ($('contaSituacao') || {}).value || 'confirmada' });
     if (r.erro) return mostrarMsg($('msgConta'), r.erro, 'erro');
     ['contaFornecedor', 'contaValor', 'contaDescricao'].forEach(id => { if ($(id)) $(id).value = ''; });
+    if ($('contaSituacao')) $('contaSituacao').value = 'confirmada';
     renderizarContas();
     mostrarMsg($('msgConta'), '✅ Conta adicionada: ' + r.conta.fornecedor + ' — ' + BRL(r.conta.valor) + ' vencendo em ' + formatarDataBR(r.conta.vencimento) + '.', 'ok');
   };

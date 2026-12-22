@@ -272,13 +272,26 @@
           <div><label for="contaValor">Valor (R$)</label><input id="contaValor" type="number" min="0" step="0.01" placeholder="0,00"></div>
           <div><label for="contaVencimento">Vencimento</label><input id="contaVencimento" type="date"></div>
           <div><label for="contaDescricao">Descrição (opcional)</label><input id="contaDescricao" placeholder="Ex.: boleto da nota 123"></div>
+          <div><label for="contaSituacao">Situação</label><select id="contaSituacao">
+            <option value="confirmada" selected>Confirmada — já conferida, entra nos totais e no fluxo</option>
+            <option value="a-confirmar">A confirmar — surgiu para pagar, aguardando confirmação</option>
+            <option value="paga">Paga</option>
+          </select></div>
         </div>
+        <p class="sub">Conta <strong>a confirmar</strong> fica marcada na lista e na aba Início, mas <strong>não entra</strong> nos totais nem no fluxo previsto até você tocar em “Confirmar conta”.</p>
         <button class="btn" id="btnAdicionarConta">Adicionar conta</button>
         <div id="msgConta"></div>
       </div>
       <div class="card">
         <h2>Contas cadastradas</h2>
-        <div id="resumoContas"></div>
+        <label for="filtroContas">Mostrar</label>
+        <select id="filtroContas" style="width:auto">
+          <option value="">Todas as situações</option>
+          <option value="a-confirmar">❓ Só a confirmar</option>
+          <option value="confirmada">Só confirmadas</option>
+          <option value="paga">Só pagas</option>
+        </select>
+        <div id="resumoContas" style="margin-top:10px"></div>
         <div id="listaContas" style="margin-top:10px"></div>
       </div>
     </div>

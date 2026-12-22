@@ -120,3 +120,5 @@ footer { text-align: center; color: var(--cinza); font-size: 12px; padding: 20px
   header.topo .usuario { margin-left: 0; }
   header.topo #btnOperadorTopo { margin-left: auto; }
 }
+
+.badge.a-confirmar { background: #ffedd5; color: #9a3412; border: 1px dashed #ea580c; }
