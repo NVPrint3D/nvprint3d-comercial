@@ -61,7 +61,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
   };
 }
 function novoProduto(d) {
-  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, parseInt(d.estoqueIdeal) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
+  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', codigoAlternativo: d.codigoAlternativo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, parseInt(d.estoqueIdeal) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
 }
 
 /* ---------- autenticação ---------- */
@@ -434,7 +434,7 @@ function renderizarCatalogo() {
     (!filtroReporCatalogo || precisaRepor(p)) &&
     (filtroTipoCatalogo === 'todos' || (filtroTipoCatalogo === '3d' ? p.tipo === '3d' : p.tipo !== '3d')) &&
     (!filtroCategoriaCatalogo || p.categoria === filtroCategoriaCatalogo) &&
-    (!termo || (p.nome + ' ' + p.categoria + ' ' + (p.descricao || '')).toLowerCase().includes(termo)));
+    (!termo || (p.nome + ' ' + p.categoria + ' ' + (p.descricao || '') + ' ' + (p.codigo || '') + ' ' + (p.codigoAlternativo || '') + ' ' + (p.codigoFornecedor || '')).toLowerCase().includes(termo)));
   const chkTodos = $('selecionarTodosProdutos');
   if (chkTodos) {
     chkTodos.checked = lista.length > 0 && lista.every(p => produtosSelecionados.has(p.id));
@@ -720,6 +720,7 @@ function abrirFormProduto(id) {
   $('pPeso').value = p ? p.peso : '';
   $('pTempo').value = p ? p.tempo : '';
   $('pCodigo').value = p ? p.codigo : '';
+  if ($('pCodigoAlternativo')) $('pCodigoAlternativo').value = p ? (p.codigoAlternativo || '') : '';
   $('pCategoria').value = p ? p.categoria : '';
   $('pPreco').value = p ? p.preco : '';
   $('pEstoque').value = p ? p.estoque : '';
@@ -762,7 +763,7 @@ function salvarProduto() {
   const dados = {
     nome, tipo: $('pTipo').value, filamento: $('pFilamento').value,
     peso: parseFloat($('pPeso').value) || 0, tempo: parseFloat($('pTempo').value) || 0,
-    codigo: $('pCodigo').value.trim(), categoria: $('pCategoria').value.trim() || detectarCategoria(nome),
+    codigo: $('pCodigo').value.trim(), codigoAlternativo: (($('pCodigoAlternativo') || {}).value || '').trim(), categoria: $('pCategoria').value.trim() || detectarCategoria(nome),
     preco, estoque: Math.max(0, parseInt($('pEstoque').value) || 0), estoqueMinimo: Math.max(0, parseInt(($('pEstoqueMinimo')||{}).value) || 0), estoqueIdeal: Math.max(0, parseInt(($('pEstoqueIdeal')||{}).value) || 0), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
     descricao: $('pDescricao').value.trim(), fotos: [...fotosTemporarias], pacoteManual: true, pacoteConvertido: true
   };
@@ -867,7 +868,7 @@ async function identificarPelaFoto(arquivo) {
       if (codigos.length) codigo = codigos[0].rawValue;
     } catch (e) { /* sem detecção: segue sem código */ }
   }
-  const existente = codigo ? u.produtos.find(p => p.codigo === codigo) : null;
+  const existente = codigo ? produtoPorCodigo(u, codigo) : null;
   if (existente) {
     el.innerHTML = `<div class="aviso">Código ${esc(codigo)} já está no catálogo: <strong>${esc(existente.nome)}</strong>.</div>`;
     abrirFormProduto(existente.id);
@@ -910,12 +911,51 @@ function pararCamera() {
   if (streamCamera) { streamCamera.getTracks().forEach(t => t.stop()); streamCamera = null; }
   $('camera').srcObject = null;
 }
+/* Código de barras: principal (cEAN) + alternativo/do pacote
+   (cEANTrib). Busca e leitura encontram por qualquer um dos dois. */
+function eanValido(s) { return /^\d{8,14}$/.test(String(s || '').trim()); }
+function nomeNormalizado(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+}
+function produtoPorCodigo(u, codigo) {
+  const cod = String(codigo || '').trim();
+  if (!cod || !u) return null;
+  return u.produtos.find(p => p.codigo === cod || p.codigoAlternativo === cod) || null;
+}
+/* Deduplicação da importação: 1) código de barras cEAN (principal ou
+   alternativo), 2) código do fornecedor cProd + fornecedor,
+   3) nome normalizado. Mesmo produto em várias notas = um cadastro. */
+function encontrarProdutoImportacao(u, it) {
+  if (it.codigo) {
+    const porEan = produtoPorCodigo(u, it.codigo);
+    if (porEan) return porEan;
+  }
+  if (it.codigoAlternativo) {
+    const porAlt = produtoPorCodigo(u, it.codigoAlternativo);
+    if (porAlt) return porAlt;
+  }
+  if (it.codigoFornecedor) {
+    const forn = nomeNormalizado(it.fornecedor);
+    const porCprod = u.produtos.find(p =>
+      ((p.codigoFornecedor && p.codigoFornecedor === it.codigoFornecedor) || p.codigo === it.codigoFornecedor) &&
+      (!forn || !p.fornecedor || nomeNormalizado(p.fornecedor) === forn));
+    if (porCprod) return porCprod;
+  }
+  const nome = nomeNormalizado(it.nome);
+  if (nome) {
+    const forn = nomeNormalizado(it.fornecedor);
+    return u.produtos.find(p => nomeNormalizado(p.nome) === nome &&
+      (!forn || !p.fornecedor || nomeNormalizado(p.fornecedor) === forn)) || null;
+  }
+  return null;
+}
 function buscarCodigo(codigo) {
   const u = usuarioAtual();
   codigo = (codigo || '').trim();
   const el = $('resultadoCodigo');
   if (!codigo) { el.innerHTML = '<div class="erro">Informe um código.</div>'; return; }
-  const p = u.produtos.find(x => x.codigo === codigo);
+  const p = produtoPorCodigo(u, codigo);
   if (p) {
     el.innerHTML = `<div class="ok">Código ${esc(codigo)} encontrado no catálogo.</div>
       <div class="produto"><div class="info"><strong>${esc(p.nome)}</strong><div class="preco">${BRL(p.preco)}</div><div class="meta">Estoque: ${p.estoque}</div></div>
@@ -936,14 +976,25 @@ function parseNfe(texto) {
   const fornecedor = tag(xml.getElementsByTagName('emit')[0] || xml, 'xNome');
   const itens = [...xml.getElementsByTagName('det')].map(det => {
     const prod = det.getElementsByTagName('prod')[0]; const txt=t=>tag(prod,t);
-    const ean = txt('cEAN'); const codigo = (/^\d{8,14}$/.test(ean) ? ean : txt('cProd'));
-    return { nome: txt('xProd'), codigo, codigoFornecedor: txt('cProd'), qtd: parseFloat(txt('qCom'))||0, custo: parseFloat(txt('vUnCom'))||0, total: parseFloat(txt('vProd'))||0, fornecedor };
+    const ean = txt('cEAN').trim(), eanTrib = txt('cEANTrib').trim();
+    const codigo = eanValido(ean) ? ean : '';
+    const codigoAlternativo = eanValido(eanTrib) && eanTrib !== codigo ? eanTrib : '';
+    return { nome: txt('xProd'), codigo, codigoAlternativo, semGtin: !codigo, codigoFornecedor: txt('cProd'), qtd: parseFloat(txt('qCom'))||0, custo: parseFloat(txt('vUnCom'))||0, total: parseFloat(txt('vProd'))||0, fornecedor };
   }).filter(i=>i.nome);
   const inf = xml.getElementsByTagName('infNFe')[0];
   const idAttr = inf ? (inf.getAttribute('Id') || '') : '';
   const chave = (idAttr.replace(/^NFe/i,'').match(/\d{44}/) || [tag(xml,'chNFe').match(/\d{44}/)?.[0] || ''])[0];
   const cnpj = tag(xml.getElementsByTagName('emit')[0] || xml, 'CNPJ');
-  return { chave: chave || ('sem-chave:' + cnpj + ':' + tag(xml,'nNF') + ':' + tag(xml,'dhEmi')), numero: tag(xml,'nNF'), emissao: tag(xml,'dhEmi'), fornecedor, total: parseFloat(tag(xml,'vNF'))||itens.reduce((a,i)=>a+i.total,0), itens };
+  /* Duplicatas da cobrança (cobr/dup): viram contas A CONFIRMAR na
+     importação — nunca compromisso firme sem Marco/Flávia confirmarem.
+     Nota à vista/sem duplicata: lista vazia, nenhuma conta é criada. */
+  const cobr = xml.getElementsByTagName('cobr')[0];
+  const duplicatas = [...(cobr ? cobr.getElementsByTagName('dup') : [])].map(d => ({
+    numero: tag(d, 'nDup'), vencimento: tag(d, 'dVenc'),
+    valor: Math.round((parseFloat(tag(d, 'vDup')) || 0) * 100) / 100
+  })).filter(d => d.valor > 0 && /^\d{4}-\d{2}-\d{2}$/.test(d.vencimento));
+  const formasPagamento = [...xml.getElementsByTagName('detPag')].map(p => tag(p, 'tPag')).filter(Boolean);
+  return { chave: chave || ('sem-chave:' + cnpj + ':' + tag(xml,'nNF') + ':' + tag(xml,'dhEmi')), numero: tag(xml,'nNF'), emissao: tag(xml,'dhEmi'), fornecedor, total: parseFloat(tag(xml,'vNF'))||itens.reduce((a,i)=>a+i.total,0), itens, duplicatas, formasPagamento, pedido: tag(xml, 'xPed') };
 }
 
 /* ---------- importar NF-e em PDF (DANFE) ----------
@@ -981,11 +1032,11 @@ function parseDanfeTexto(texto) {
     if (nome.length < 3 || /DESCRI/i.test(nome)) continue;
     const qtd = numeroBR(m[7]), custo = numeroBR(m[8]), total = numeroBR(m[9]);
     if (!(qtd > 0) || !(custo >= 0)) continue;
-    itens.push({ nome, codigo: '', codigoFornecedor: m[1], unidade: m[6], qtd, custo, total: total || qtd * custo, fornecedor });
+    itens.push({ nome, codigo: '', codigoAlternativo: '', semGtin: false, codigoFornecedor: m[1], unidade: m[6], qtd, custo, total: total || qtd * custo, fornecedor });
   }
   if (!itens.length) throw new Error('não consegui ler os itens deste PDF (DANFE fora do padrão ou PDF escaneado/imagem). Peça o XML da NF-e ao fornecedor — é o formato certo e importa exato.');
   return { chave: chaveOk || ('pdf-sem-chave:' + fornecedor + ':' + numero + ':' + itens.length + ':' + itens.reduce((a, i) => a + i.total, 0).toFixed(2)),
-           numero, emissao: '', fornecedor, total: itens.reduce((a, i) => a + i.total, 0), itens, viaPdf: true };
+           numero, emissao: '', fornecedor, total: itens.reduce((a, i) => a + i.total, 0), itens, viaPdf: true, duplicatas: [] };
 }
 let pdfJsCarregando = null;
 /* pdf.js 4.2.67 (corrige CVE-2024-4367 das versões < 4.2.67, em que PDF
@@ -1411,16 +1462,25 @@ function desfazerUltimaImportacaoNfe(el) {
     if (m.criado && !u.vendas.some(v => v.produtoId === prod.id || (Array.isArray(v.itens) && v.itens.some(it => it.produtoId === prod.id)))) {
       registrarMovimentacaoEstoque(u, prod, -(prod.estoque || 0), 'ajuste', 'Desfazer importação de NF-e (produto removido)', 'desfazer NF-e', null, prod.estoque || 0, 0);
       u.produtos = u.produtos.filter(x => x.id !== prod.id); removidos++;
+    } else if (m.soCadastro) {
+      if (m.custoAnterior != null) prod.custo = m.custoAnterior; ajustados++;
     } else {
       alterarEstoque(u, prod, -Math.min(m.qtd, prod.estoque || 0), 'ajuste', 'Desfazer importação de NF-e', 'desfazer NF-e');
       if (m.custoAnterior != null) prod.custo = m.custoAnterior; ajustados++;
     }
   }
   const chaves = new Set(ult.notas.map(n => n.chave));
+  /* Duplicatas da nota ainda a confirmar saem junto; confirmada/paga
+     não são apagadas sem aviso e ignorada fica (valor desconsiderado,
+     não volta nem reimportando). */
+  const contasAntes = contasPagarDe(u).length;
+  u.contasPagar = contasPagarDe(u).filter(c => !(c.origem === 'nfe' && chaves.has(c.origemChaveNfe) && situacaoConta(c) === 'a-confirmar'));
+  const contasRemovidas = contasAntes - u.contasPagar.length;
+  const contasMantidas = u.contasPagar.filter(c => c.origem === 'nfe' && chaves.has(c.origemChaveNfe)).length;
   u.nfeImportadas = u.nfeImportadas.filter(n => !chaves.has(n.chave));
   u.ultimaImportacaoNfe = null;
   salvarDB(); renderizarCatalogo();
-  el.innerHTML = `<div class="ok">Importação desfeita: ${removidos} produto(s) removido(s), ${ajustados} estoque(s) ajustado(s). A nota pode ser importada de novo, uma vez.</div>` + botoesNfeHTML(u);
+  el.innerHTML = `<div class="ok">Importação desfeita: ${removidos} produto(s) removido(s), ${ajustados} estoque(s) ajustado(s)${contasRemovidas ? ', ' + contasRemovidas + ' conta(s) a confirmar da nota removida(s)' : ''}${contasMantidas ? '. ' + contasMantidas + ' conta(s) da nota já confirmada(s)/paga(s)/ignorada(s) foram mantidas' : ''}. A nota pode ser importada de novo, uma vez.</div>` + botoesNfeHTML(u);
   ligarBotoesNfe(el);
 }
 function zerarEstoqueImportadoNfe(el) {
@@ -1452,21 +1512,78 @@ function converterPacotesImportados(el) {
   el.innerHTML = `<div class="ok">${alvos.length} produto(s) convertidos: custo, estoque e preço agora por unidade, com preço do pacote ao lado no catálogo.</div>` + botoesNfeHTML(u);
   ligarBotoesNfe(el);
 }
+/* Leitor de .zip mínimo (sem biblioteca): lê o diretório central,
+   aceita entradas stored (0) e deflate (8, via DecompressionStream).
+   Só extrai .xml — usado para importar várias notas de uma vez. */
+async function lerXmlsDoZip(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const dv = new DataView(buffer);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= 0 && i >= bytes.length - 22 - 65536; i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('arquivo .zip inválido ou corrompido');
+  const totalEntradas = dv.getUint16(eocd + 10, true);
+  let pos = dv.getUint32(eocd + 16, true);
+  if (totalEntradas > 500) throw new Error('zip com arquivos demais (máx. 500)');
+  const dec = new TextDecoder('utf-8');
+  const xmls = [];
+  let tamanhoTotal = 0;
+  for (let k = 0; k < totalEntradas; k++) {
+    if (dv.getUint32(pos, true) !== 0x02014b50) throw new Error('zip corrompido (diretório central)');
+    const metodo = dv.getUint16(pos + 10, true);
+    const tamComp = dv.getUint32(pos + 20, true);
+    const tamOrig = dv.getUint32(pos + 24, true);
+    const tamNome = dv.getUint16(pos + 28, true);
+    const tamExtra = dv.getUint16(pos + 30, true);
+    const tamComent = dv.getUint16(pos + 32, true);
+    const offsetLocal = dv.getUint32(pos + 42, true);
+    const nome = dec.decode(bytes.slice(pos + 46, pos + 46 + tamNome));
+    pos += 46 + tamNome + tamExtra + tamComent;
+    if (!/\.xml$/i.test(nome) || nome.startsWith('__MACOSX/')) continue;
+    tamanhoTotal += tamOrig;
+    if (tamanhoTotal > 50 * 1024 * 1024) throw new Error('zip grande demais (máx. 50 MB de XML)');
+    if (dv.getUint32(offsetLocal, true) !== 0x04034b50) throw new Error('zip corrompido (arquivo ' + nome + ')');
+    const inicioDados = offsetLocal + 30 + dv.getUint16(offsetLocal + 26, true) + dv.getUint16(offsetLocal + 28, true);
+    const dadosComp = bytes.slice(inicioDados, inicioDados + tamComp);
+    let dados;
+    if (metodo === 0) dados = dadosComp;
+    else if (metodo === 8) {
+      if (typeof DecompressionStream === 'undefined') throw new Error('este navegador não consegue abrir .zip — descompacte o zip e selecione os XML da pasta');
+      const fluxo = new Blob([dadosComp]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      dados = new Uint8Array(await new Response(fluxo).arrayBuffer());
+    } else throw new Error('zip com compressão não suportada (método ' + metodo + ') — descompacte e selecione os XML');
+    xmls.push({ nome: nome.split('/').pop(), texto: dec.decode(dados) });
+  }
+  if (!xmls.length) throw new Error('nenhum XML de nota dentro do zip');
+  return xmls;
+}
 async function importarNfe(arquivos) {
   const el = $('resultadoNfe'); const u = garantirNfe(usuarioAtual());
   el.innerHTML = '<div class="aviso">Lendo nota(s)…</div>'; // limpa mensagens antigas
   const lidas = [], erros = [];
   for (const arq of [...arquivos]) {
     try {
-      const nota = /\.pdf$/i.test(arq.name) || arq.type === 'application/pdf' ? await parseNfePdf(arq) : parseNfe(await arq.text());
-      lidas.push({ arquivo: arq.name, ...nota });
+      if (/\.zip$/i.test(arq.name) || arq.type === 'application/zip') {
+        for (const xml of await lerXmlsDoZip(await arq.arrayBuffer())) {
+          try { lidas.push({ arquivo: arq.name + '/' + xml.nome, ...parseNfe(xml.texto) }); }
+          catch (e) { erros.push(xml.nome + ': ' + e.message); }
+        }
+      } else {
+        const nota = /\.pdf$/i.test(arq.name) || arq.type === 'application/pdf' ? await parseNfePdf(arq) : parseNfe(await arq.text());
+        lidas.push({ arquivo: arq.name, ...nota });
+      }
     } catch (e) { erros.push(arq.name + ': ' + e.message); }
   }
-  const jaImportadas = new Set(u.nfeImportadas.map(n => n.chave));
+  /* Lote: sempre da nota mais antiga para a mais nova, para o custo
+     final de cada produto ser o da nota MAIS NOVA. */
+  lidas.sort((a, b) => String(a.emissao || '').localeCompare(String(b.emissao || '')));
+  const registroPorChave = new Map(u.nfeImportadas.map(n => [n.chave, n]));
   const vistas = new Set(), notas = [], duplicadas = [];
   for (const n of lidas) {
-    if (jaImportadas.has(n.chave) || vistas.has(n.chave)) duplicadas.push(n);
-    else { vistas.add(n.chave); notas.push(n); }
+    const reg = registroPorChave.get(n.chave);
+    if (vistas.has(n.chave) || (reg && reg.modo !== 'cadastro')) duplicadas.push(n);
+    else { vistas.add(n.chave); n.jaCadastradaSemEstoque = !!(reg && reg.modo === 'cadastro'); notas.push(n); }
   }
   const itens = notas.flatMap(n => n.itens.map(it => ({ ...it, chaveNota: n.chave })));
   const avisoDup = duplicadas.length
@@ -1477,15 +1594,52 @@ async function importarNfe(arquivos) {
   }
   el.innerHTML = avisoDup +
     notas.map(n => `<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}${n.viaPdf ? ' · <strong>lida do PDF (DANFE): confira item a item — PDF não traz código de barras; o XML importa exato</strong>' : ''}</div>`).join('') +
+    (() => {
+      const hojeRef = hojeISO();
+      const todasDup = notas.flatMap(n => n.duplicatas || []);
+      const futuras = todasDup.filter(d => d.vencimento >= hojeRef);
+      const vencidas = todasDup.filter(d => d.vencimento < hojeRef);
+      const chavesDe = (codigo, alt, cprod, forn, nome) => [
+        codigo ? 'ean:' + codigo : '', alt ? 'ean:' + alt : '',
+        cprod ? 'cprod:' + nomeNormalizado(forn) + '|' + cprod : '',
+        nome ? 'nome:' + nomeNormalizado(nome) : ''].filter(Boolean);
+      const chavesVistas = new Set(u.produtos.flatMap(p =>
+        chavesDe(p.codigo, p.codigoAlternativo, p.codigoFornecedor, p.fornecedor, p.nome)));
+      let novosPrev = 0, atualizadosPrev = 0;
+      for (const it of itens) {
+        const chaves = chavesDe(it.codigo, it.codigoAlternativo, it.codigoFornecedor, it.fornecedor, it.nome);
+        if (chaves.some(ch => chavesVistas.has(ch))) atualizadosPrev++; else novosPrev++;
+        chaves.forEach(ch => chavesVistas.add(ch));
+      }
+      const semGtin = itens.filter(it => it.semGtin);
+      const nomesPorEan = new Map();
+      for (const it of itens) {
+        if (!it.codigo) continue;
+        if (!nomesPorEan.has(it.codigo)) nomesPorEan.set(it.codigo, new Map());
+        nomesPorEan.get(it.codigo).set(nomeNormalizado(it.nome), it.nome);
+      }
+      const conflitos = [...nomesPorEan.entries()].filter(([, nomes]) => nomes.size > 1);
+      return (semGtin.length ? `<div class="aviso">⚠️ ${semGtin.length} produto(s) sem código de barras na nota (SEM GTIN): ${semGtin.map(it => esc(it.nome)).join(' · ')} — cadastrado(s) sem código de barras, sem duplicar (reconhecido pelo código do fornecedor/nome).</div>` : '') +
+      (conflitos.length ? `<div class="aviso">⚠️ Mesmo código de barras com nomes diferentes (vira um produto só, com o nome da nota mais nova — confira): ${conflitos.map(([ean, nomes]) => ean + ': ' + [...nomes.values()].map(esc).join(' / ')).join(' · ')}</div>` : '') +
+      `<div class="ok">📦 Lote: ${notas.length} nota(s) em ordem da mais antiga para a mais nova (o custo final é o da nota mais nova) · ${novosPrev} produto(s) novo(s) · ${atualizadosPrev} produto(s) atualizado(s) · ${futuras.length} duplicata(s) futura(s) entrarão como contas a confirmar · ${vencidas.length} duplicata(s) já vencida(s) desconsiderada(s) (consideradas já pagas, não criam conta).</div>` +
+      notas.filter(n => n.jaCadastradaSemEstoque).map(n => `<div class="aviso">ℹ️ NF-e ${esc(n.numero)} já foi importada antes <strong>só para cadastrar produtos (sem somar estoque)</strong>. Importar agora sem marcar &quot;só cadastrar&quot; soma o estoque dela uma vez; marcando, só atualiza o custo de novo.</div>`).join('') +
+      notas.map(n => {
+        const fut = (n.duplicatas || []).filter(d => d.vencimento >= hojeRef);
+        const venc = (n.duplicatas || []).filter(d => d.vencimento < hojeRef);
+        if (!fut.length && !venc.length) return `<div class="ok">NF-e ${esc(n.numero)} sem duplicata${n.viaPdf ? ' lida do PDF (duplicata só é lida do XML)' : ' (à vista)'} — nenhuma conta a pagar será criada.</div>`;
+        return `<div class="aviso">💳 NF-e ${esc(n.numero)}: ${fut.length ? fut.length + ' duplicata(s) a vencer (' + fut.map(d => 'duplicata ' + esc(d.numero || '') + ' · ' + BRL(d.valor) + ' · vencimento ' + formatarDataBR(d.vencimento)).join(' · ') + ') entrarão na aba Contas como <strong>contas a confirmar</strong> — só <strong>Confirmar</strong> (é nossa) ou <strong>Ignorar</strong> (não é nossa, o valor é desconsiderado e não volta). Não entram nos totais nem no fluxo até confirmar.' : 'nenhuma duplicata a vencer.'}${venc.length ? ' ' + venc.length + ' duplicata(s) já vencida(s) desconsiderada(s) — consideradas já pagas, não criam conta.' : ''}</div>`;
+      }).join('');
+    })() +
     (erros.length ? `<div class="erro">${esc(erros.join(' '))}</div>` : '') +
     `<div id="msgImportacaoNfe"></div>
      <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label>Margem sobre o custo:</label>
        <input id="margemNfe" type="number" min="0" step="1" value="${margemRevenda(u)}" style="width:90px"> <span>% (ex.: 40)</span>
        <button class="btn sec" id="btnRecalcularPrecosNfe">Recalcular preços sugeridos</button></p>
-     <p><button class="btn" id="btnImportarTodosNfe">Importar todos (${itens.length}) somando estoque dos repetidos</button></p>
+     <p><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="nfeSoCadastro" style="width:auto;margin-top:3px"> <span><strong>Só cadastrar produtos (sem somar estoque)</strong> — produto novo entra com estoque 0; produto que já existe mantém estoque, preço de venda e foto, e só atualiza o custo (e fornecedor) pelo valor da nota. Use para importar notas antigas só para montar o catálogo.</span></label></p>
+     <p><button class="btn" id="btnImportarTodosNfe">Importar todos (${itens.length})</button></p>
      <p class="sub">Pacote detectado pelo nome (CX.C/12, POTE-24, C/48UN…): estoque entra em <strong>unidades</strong>, custo e preço por unidade, com preço do pacote ao lado. Se a detecção errar, corrija <strong>Un./pacote</strong> (1 = vende o pacote inteiro).</p>
      <table><tr><th>Produto</th><th>Categoria</th><th>Código</th><th>Qtd pacotes</th><th>Un./pacote</th><th>Custo pacote</th><th>Custo un.</th><th>Preço venda un. (editável)</th><th>Preço pacote</th><th></th></tr>
-     ${itens.map((it,i)=>{const un=detectarUnidadesPacote(it.nome);return `<tr><td>${esc(it.nome)}</td><td>${esc(detectarCategoria(it.nome))}</td><td>${esc(it.codigo)}</td><td>${it.qtd}</td><td><input type="number" min="1" step="1" id="unidadesNfe-${i}" value="${un}" style="width:70px"></td><td>${BRL(it.custo)}</td><td id="custoUnNfe-${i}">${BRL(custoUnitario(it.custo,un))}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" value="${precoSugerido(custoUnitario(it.custo,un), margemRevenda(u)).toFixed(2)}" style="width:110px"></td><td id="precoPacoteNfe-${i}">${un>1?BRL(precoSugerido(it.custo, margemRevenda(u))):'—'}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`}).join('')}</table>` +
+     ${itens.map((it,i)=>{const un=detectarUnidadesPacote(it.nome);return `<tr><td>${esc(it.nome)}</td><td>${esc(detectarCategoria(it.nome))}</td><td>${esc(it.codigo || 'SEM GTIN')}${it.codigoAlternativo ? '<div class="meta">pacote: ' + esc(it.codigoAlternativo) + '</div>' : ''}</td><td>${it.qtd}</td><td><input type="number" min="1" step="1" id="unidadesNfe-${i}" value="${un}" style="width:70px"></td><td>${BRL(it.custo)}</td><td id="custoUnNfe-${i}">${BRL(custoUnitario(it.custo,un))}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" value="${precoSugerido(custoUnitario(it.custo,un), margemRevenda(u)).toFixed(2)}" style="width:110px"></td><td id="precoPacoteNfe-${i}">${un>1?BRL(precoSugerido(it.custo, margemRevenda(u))):'—'}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`}).join('')}</table>` +
     botoesNfeHTML(u);
   ligarBotoesNfe(el);
   const br = $('btnRecalcularPrecosNfe');
@@ -1497,9 +1651,11 @@ async function importarNfe(arquivos) {
   if (br) br.onclick = () => { const pct = parseFloat($('margemNfe').value); if (!isFinite(pct) || pct < 0) return alert('Informe uma porcentagem válida (ex.: 40).'); u.ajustes.margemRevenda = pct; salvarDB(); itens.forEach((it, i) => recalcularItem(it, i, pct)); };
   $('btnImportarTodosNfe').onclick = (ev) => {
     ev.target.disabled = true; ev.target.textContent = 'Importando…';
-    // Reconfere a trava no clique (outra aba/aparelho pode ter importado)
-    const jaAgora = new Set(u.nfeImportadas.map(n => n.chave));
-    const notasValidas = notas.filter(n => !jaAgora.has(n.chave));
+    const soCadastro = !!($('nfeSoCadastro') && $('nfeSoCadastro').checked);
+    // Reconfere a trava no clique (outra aba/aparelho pode ter importado).
+    // Nota importada só p/ cadastro pode entrar de novo p/ somar estoque.
+    const regAgora = new Map(u.nfeImportadas.map(n => [n.chave, n]));
+    const notasValidas = notas.filter(n => { const reg = regAgora.get(n.chave); return !reg || reg.modo === 'cadastro'; });
     if (!notasValidas.length) {
       $('msgImportacaoNfe').innerHTML = '<div class="aviso">⚠️ Esta nota já foi importada — nada foi somado de novo.</div>';
       ev.target.textContent = 'Já importada'; return;
@@ -1517,24 +1673,49 @@ async function importarNfe(arquivos) {
       const precoManual = campoPreco ? parseFloat(campoPreco.value) : NaN;
       const precoVenda = isFinite(precoManual) && precoManual >= 0 ? precoManual : precoSugerido(custoUn, margemRevenda(u));
       const precoPacote = un > 1 ? precoSugerido(it.custo, margemRevenda(u)) : 0;
-      const ex = u.produtos.find(x => x.codigo && it.codigo && x.codigo === it.codigo)
-        || (!it.codigo ? u.produtos.find(x => (x.nome || '').trim().toUpperCase() === (it.nome || '').trim().toUpperCase() && (x.fornecedor || '') === (it.fornecedor || '')) : null);
-      if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote) ex.precoPacote = precoPacote; ex.preco = precoVenda; ex.categoria = detectarCategoria(it.nome); somados++; continue; }
+      const ex = encontrarProdutoImportacao(u, it);
+      if (ex) {
+        if (!ex.codigo && it.codigo) ex.codigo = it.codigo;
+        if (it.codigoAlternativo && it.codigoAlternativo !== ex.codigo) ex.codigoAlternativo = it.codigoAlternativo;
+        if (it.nome) ex.nome = it.nome; /* nome da nota mais nova */
+      }
+      if (ex) {
+        if (soCadastro) {
+          /* Só cadastro: mantém estoque/preço/foto, atualiza custo/fornecedor. Sem movimentação de estoque. */
+          movimentos.push({ produtoId: ex.id, qtd: 0, criado: false, custoAnterior: ex.custo, soCadastro: true });
+          ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; ex.fornecedor = it.fornecedor || ex.fornecedor;
+          if (it.codigoFornecedor) ex.codigoFornecedor = it.codigoFornecedor;
+          somados++; continue;
+        }
+        movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote) ex.precoPacote = precoPacote; ex.preco = precoVenda; ex.categoria = detectarCategoria(it.nome); somados++; continue;
+      }
       if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
-      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
-      u.produtos.push(novo); registrarMovimentacaoEstoque(u, novo, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e', null, 0, qtd); movimentos.push({ produtoId: novo.id, qtd, criado: true }); novos++;
+      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, codigoAlternativo: it.codigoAlternativo || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
+      u.produtos.push(novo);
+      if (!soCadastro) registrarMovimentacaoEstoque(u, novo, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e', null, 0, qtd);
+      movimentos.push({ produtoId: novo.id, qtd: soCadastro ? 0 : qtd, criado: true, soCadastro }); novos++;
     }
-    const registro = notasValidas.map(n => ({ chave: n.chave, numero: n.numero, fornecedor: n.fornecedor, total: n.total, em: new Date().toISOString() }));
-    u.nfeImportadas.push(...registro);
-    u.ultimaImportacaoNfe = { em: new Date().toISOString(), notas: registro, movimentos };
+    const registro = notasValidas.map(n => ({ chave: n.chave, numero: n.numero, fornecedor: n.fornecedor, total: n.total, em: new Date().toISOString(), modo: soCadastro ? 'cadastro' : 'estoque' }));
+    for (const reg of registro) {
+      const existente = u.nfeImportadas.find(n => n.chave === reg.chave);
+      if (existente) Object.assign(existente, reg); else u.nfeImportadas.push(reg);
+    }
+    let contasCriadas = 0, dupVencidas = 0; const idsContasDuplicatas = [];
+    for (const nota of notasValidas) {
+      const rDup = registrarDuplicatasNfe(u, nota);
+      contasCriadas += rDup.criadas.length;
+      dupVencidas += rDup.desconsideradasVencidas || 0;
+      idsContasDuplicatas.push(...rDup.criadas.map(c => c.id));
+    }
+    u.ultimaImportacaoNfe = { em: new Date().toISOString(), notas: registro, movimentos, contasDuplicatas: idsContasDuplicatas };
     salvarDB(); renderizarCatalogo();
     ev.target.textContent = 'Importado ✓';
-    $('msgImportacaoNfe').innerHTML = `<div class="${barrados ? 'aviso' : 'ok'}">Importação concluída uma única vez: ${novos} novos · ${somados} estoque somado${barrados ? ' · ' + barrados + ' barrados pelo limite do plano Grátis (30 produtos)' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo. Errou? Use "Desfazer última importação" abaixo.</div>`;
+    $('msgImportacaoNfe').innerHTML = `<div class="${barrados ? 'aviso' : 'ok'}">Importação concluída${soCadastro ? ' (só cadastro, sem somar estoque)' : ' uma única vez'}: ${novos} novos · ${somados} ${soCadastro ? 'atualizados (custo da nota, estoque/preço mantidos)' : 'estoque somado'}${barrados ? ' · ' + barrados + ' barrados pelo limite do plano Grátis (30 produtos)' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo.${contasCriadas ? ' ' + contasCriadas + ' duplicata(s) a vencer entraram como <strong>contas a confirmar</strong> na aba Contas: confirme se são de vocês ou ignore para desconsiderar o valor.' : ''}${dupVencidas ? ' ' + dupVencidas + ' duplicata(s) já vencida(s) foram desconsideradas (consideradas já pagas).' : ''} Errou? Use "Desfazer última importação" abaixo.</div>`;
     const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el);
   };
   el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
     const it = itens[+b.dataset.nfe]; abrirFormProduto(null);
-    $('pNome').value = it.nome; $('pCategoria').value = detectarCategoria(it.nome); $('pCodigo').value = it.codigo; $('pFornecedor').value = it.fornecedor;
+    $('pNome').value = it.nome; $('pCategoria').value = detectarCategoria(it.nome); $('pCodigo').value = it.codigo; if ($('pCodigoAlternativo')) $('pCodigoAlternativo').value = it.codigoAlternativo || ''; $('pFornecedor').value = it.fornecedor;
     const unCad = Math.max(1, parseInt(($('unidadesNfe-' + b.dataset.nfe) || {}).value) || detectarUnidadesPacote(it.nome));
     $('pTipo').value = 'outro'; $('pEstoque').value = Math.round(it.qtd) * unCad; const cp = $('precoNfe-' + b.dataset.nfe); $('pPreco').value = cp ? cp.value : precoSugerido(custoUnitario(it.custo, unCad), margemRevenda(u));
     if ($('pUnidadesPacote')) $('pUnidadesPacote').value = unCad;
@@ -1775,8 +1956,8 @@ function linkComprovanteWhatsApp(v) {
 }
 function csvCelula(v) { return '"' + String(v ?? '').replace(/"/g, '""') + '"'; }
 function gerarCsvProdutos(u) {
-  const linhas = [['nome','categoria','codigo_barras','estoque','estoque_minimo','estoque_ideal','custo_un','preco_un','unidades_pacote','preco_pacote','fornecedor'].join(';')];
-  u.produtos.forEach(p => linhas.push([p.nome, p.categoria || '', p.codigo || '', p.estoque || 0, estoqueMinimoDe(p), estoqueIdealDe(p), (p.custo || 0).toFixed(2).replace('.', ','), (p.preco || 0).toFixed(2).replace('.', ','), p.unidadesPacote || 1, (p.precoPacote || 0).toFixed(2).replace('.', ','), p.fornecedor || ''].map(csvCelula).join(';')));
+  const linhas = [['nome','categoria','codigo_barras','codigo_barras_pacote','estoque','estoque_minimo','estoque_ideal','custo_un','preco_un','unidades_pacote','preco_pacote','fornecedor'].join(';')];
+  u.produtos.forEach(p => linhas.push([p.nome, p.categoria || '', p.codigo || '', p.codigoAlternativo || '', p.estoque || 0, estoqueMinimoDe(p), estoqueIdealDe(p), (p.custo || 0).toFixed(2).replace('.', ','), (p.preco || 0).toFixed(2).replace('.', ','), p.unidadesPacote || 1, (p.precoPacote || 0).toFixed(2).replace('.', ','), p.fornecedor || ''].map(csvCelula).join(';')));
   return '\uFEFF' + linhas.join('\r\n');
 }
 function gerarCsvVendas(u) {
@@ -2032,11 +2213,14 @@ function renderizarOrcamentos() {
 /* ---------- contas a pagar ---------- */
 function situacaoConta(c) {
   if (!c) return 'confirmada';
+  if (c.situacao === 'ignorada') return 'ignorada';
   if (c.pago || c.situacao === 'paga') return 'paga';
   return c.situacao === 'a-confirmar' ? 'a-confirmar' : 'confirmada';
 }
 function contaAConfirmar(c) { return situacaoConta(c) === 'a-confirmar'; }
+function contaIgnorada(c) { return situacaoConta(c) === 'ignorada'; }
 function statusConta(c, hoje) {
+  if (situacaoConta(c) === 'ignorada') return 'ignorada';
   if (situacaoConta(c) === 'paga') return 'pago';
   if (contaAConfirmar(c)) return 'a-confirmar';
   return c.vencimento && c.vencimento < (hoje || hojeISO()) ? 'vencida' : 'pendente';
@@ -2051,25 +2235,65 @@ function adicionarContaPagar(dados) {
   if (!dados.vencimento) return { erro: 'Informe a data de vencimento.' };
   const situacao = ['a-confirmar', 'confirmada', 'paga'].includes(dados.situacao) ? dados.situacao : 'confirmada';
   const carimbo = carimboOperador(u);
-  const conta = { id: uid(), fornecedor, descricao: String(dados.descricao || '').trim().slice(0, 200), valor, vencimento: dados.vencimento, situacao, pago: situacao === 'paga', pagoEm: situacao === 'paga' ? hojeISO() : null, criadoEm: hojeISO(), ...carimbo, baixaOperadorId: situacao === 'paga' ? carimbo.operadorId : null, baixaOperadorNome: situacao === 'paga' ? carimbo.operadorNome : null, confirmacaoOperadorId: situacao === 'confirmada' ? carimbo.operadorId : null, confirmacaoOperadorNome: situacao === 'confirmada' ? carimbo.operadorNome : null, confirmadaEm: situacao === 'confirmada' ? hojeISO() : null };
+  const conta = { id: uid(), fornecedor, descricao: String(dados.descricao || '').trim().slice(0, 200), valor, vencimento: dados.vencimento, situacao, pago: situacao === 'paga', pagoEm: situacao === 'paga' ? hojeISO() : null, criadoEm: hojeISO(), ...carimbo, baixaOperadorId: situacao === 'paga' ? carimbo.operadorId : null, baixaOperadorNome: situacao === 'paga' ? carimbo.operadorNome : null, confirmacaoOperadorId: situacao === 'confirmada' ? carimbo.operadorId : null, confirmacaoOperadorNome: situacao === 'confirmada' ? carimbo.operadorNome : null, confirmadaEm: situacao === 'confirmada' ? hojeISO() : null, origem: dados.origem || 'manual', origemChaveNfe: dados.origemChaveNfe || null, origemDuplicata: dados.origemDuplicata || null, origemId: dados.origemId || null };
   contasPagarDe(u).push(conta);
   salvarDB();
   return { conta };
 }
 function confirmarContaPagar(id) {
   const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
-  if (!c || c.pago) return null;
+  if (!c || c.pago || contaIgnorada(c)) return null;
   c.situacao = 'confirmada'; c.confirmadaEm = hojeISO();
   const carimbo = carimboOperador(u);
   c.confirmacaoOperadorId = carimbo.operadorId; c.confirmacaoOperadorNome = carimbo.operadorNome;
   salvarDB(); renderizarContas();
   return c;
 }
+/* Ignorar: só a partir de a-confirmar. Valor desconsiderado: sai de
+   lista principal/totais/fluxo/central, fica no filtro Ignoradas e
+   não é recriado ao reimportar a mesma nota. Carimba quem ignorou. */
+function ignorarContaPagar(id) {
+  const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
+  if (!c || !contaAConfirmar(c)) return null;
+  c.situacao = 'ignorada'; c.pago = false; c.pagoEm = null; c.ignoradaEm = hojeISO();
+  const carimbo = carimboOperador(u);
+  c.ignoracaoOperadorId = carimbo.operadorId; c.ignoracaoOperadorNome = carimbo.operadorNome;
+  salvarDB(); renderizarContas();
+  return c;
+}
+/* Duplicatas da NF-e -> contas A CONFIRMAR (regra do MARCO: só entra
+   como compromisso depois que Marco/Flávia confirmarem que é deles;
+   ignorada, o valor é desconsiderado e não volta). Anti-duplicidade
+   pela chave da nota + nº da duplicata, em qualquer situação. */
+function registrarDuplicatasNfe(u, nota) {
+  const criadas = [], jaExistiam = [];
+  let desconsideradasVencidas = 0;
+  for (const dup of (nota && nota.duplicatas) || []) {
+    const valor = Math.round((parseFloat(dup.valor) || 0) * 100) / 100;
+    if (!(valor > 0) || !dup.vencimento) continue;
+    /* Duplicata já vencida é considerada já paga: não cria conta. */
+    if (dup.vencimento < hojeISO()) { desconsideradasVencidas++; continue; }
+    const origemId = nota.chave + '|' + (dup.numero || (dup.vencimento + '|' + valor));
+    const existente = contasPagarDe(u).find(c => c.origemId === origemId);
+    if (existente) { jaExistiam.push(existente); continue; }
+    const conta = { id: uid(), fornecedor: String(nota.fornecedor || 'Fornecedor NF-e').slice(0, 120),
+      descricao: ('Duplicata ' + (dup.numero || '') + ' da NF-e ' + (nota.numero || '') + (nota.pedido ? ' · pedido ' + nota.pedido : '') + ' — conferir se é nossa').slice(0, 200),
+      valor, vencimento: dup.vencimento, situacao: 'a-confirmar', pago: false, pagoEm: null,
+      criadoEm: hojeISO(), ...carimboOperador(u),
+      baixaOperadorId: null, baixaOperadorNome: null,
+      confirmacaoOperadorId: null, confirmacaoOperadorNome: null, confirmadaEm: null,
+      origem: 'nfe', origemChaveNfe: nota.chave, origemDuplicata: dup.numero || '', origemId };
+    contasPagarDe(u).push(conta); criadas.push(conta);
+  }
+  return { criadas, jaExistiam, desconsideradasVencidas };
+}
 function alterarSituacaoConta(id, situacao) {
   const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
-  if (!c || !['a-confirmar', 'confirmada', 'paga'].includes(situacao)) return null;
+  if (!c || contaIgnorada(c) || !['a-confirmar', 'confirmada', 'paga', 'ignorada'].includes(situacao)) return null;
+  if (situacao === 'ignorada') return ignorarContaPagar(id);
   if (situacao === 'confirmada') return confirmarContaPagar(id);
-  if (situacao === 'paga') { if (!c.pago) return alternarContaPaga(id); return c; }
+  /* A confirmar não pode ser paga direto: confirmar antes (ou ignorar). */
+  if (situacao === 'paga') { if (contaAConfirmar(c)) return null; if (!c.pago) return alternarContaPaga(id); return c; }
   c.situacao = 'a-confirmar'; c.pago = false; c.pagoEm = null;
   c.baixaOperadorId = null; c.baixaOperadorNome = null;
   salvarDB(); renderizarContas();
@@ -2077,7 +2301,7 @@ function alterarSituacaoConta(id, situacao) {
 }
 function alternarContaPaga(id) {
   const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
-  if (!c) return null;
+  if (!c || contaAConfirmar(c) || contaIgnorada(c)) return null;
   c.pago = !c.pago; c.pagoEm = c.pago ? hojeISO() : null;
   c.situacao = c.pago ? 'paga' : 'confirmada';
   const carimboBaixa = c.pago ? carimboOperador(u) : { operadorId: null, operadorNome: null };
@@ -2098,7 +2322,8 @@ function resumoContasPagar(u, hoje) {
   const aConfirmar = contas.filter(c => contaAConfirmar(c));
   const vencidas = pendentes.filter(c => statusConta(c, ref) === 'vencida');
   const vencemMes = pendentes.filter(c => (c.vencimento || '').slice(0, 7) === mes);
-  return { pendente: soma(pendentes), qtdPendente: pendentes.length, vencido: soma(vencidas), qtdVencido: vencidas.length, mes: soma(vencemMes), qtdMes: vencemMes.length, aConfirmar: soma(aConfirmar), qtdAConfirmar: aConfirmar.length };
+  const ignoradas = contas.filter(c => contaIgnorada(c));
+  return { pendente: soma(pendentes), qtdPendente: pendentes.length, vencido: soma(vencidas), qtdVencido: vencidas.length, mes: soma(vencemMes), qtdMes: vencemMes.length, aConfirmar: soma(aConfirmar), qtdAConfirmar: aConfirmar.length, ignorada: soma(ignoradas), qtdIgnorada: ignoradas.length };
 }
 function renderizarContas() {
   const u = usuarioAtual(); if (!u) return;
@@ -2115,28 +2340,31 @@ function renderizarContas() {
   </div>`;
   const el = $('listaContas'); if (!el) return;
   const filtro = (($('filtroContas') || {}).value) || '';
-  const ordemSituacao = c => contaAConfirmar(c) ? 0 : (situacaoConta(c) === 'confirmada' ? 1 : 2);
-  const lista = contasPagarDe(u).filter(c => !filtro || situacaoConta(c) === filtro)
+  const ordemSituacao = c => contaAConfirmar(c) ? 0 : (situacaoConta(c) === 'confirmada' ? 1 : (situacaoConta(c) === 'paga' ? 2 : 3));
+  const lista = contasPagarDe(u).filter(c => filtro ? situacaoConta(c) === filtro : !contaIgnorada(c))
     .slice().sort((a, b) => (ordemSituacao(a) - ordemSituacao(b)) || String(a.vencimento).localeCompare(String(b.vencimento)));
   el.innerHTML = lista.length ? lista.map(c => {
     const st = statusConta(c);
     return `<div class="produto"><div class="info">
-      <strong>${esc(c.fornecedor)}</strong> <span class="badge ${st}">${st === 'pago' ? 'Pago' : st === 'a-confirmar' ? '❓ A confirmar' : st === 'vencida' ? '⚠ Vencida' : 'Confirmada'}</span>
-      <div class="meta">Vencimento: ${formatarDataBR(c.vencimento)}${c.descricao ? ' · ' + esc(c.descricao) : ''}${c.pago && c.pagoEm ? ' · pago em ' + formatarDataBR(c.pagoEm) : ''}${contaAConfirmar(c) ? ' · <strong>conta a confirmar</strong>: ainda não confirmada, fora do fluxo previsto até confirmar' : ''}${c.confirmacaoOperadorNome && situacaoConta(c) === 'confirmada' ? ' · confirmada por ' + esc(c.confirmacaoOperadorNome) : ''}</div>
+      <strong>${esc(c.fornecedor)}</strong> <span class="badge ${st}">${st === 'pago' ? 'Pago' : st === 'a-confirmar' ? '❓ A confirmar' : st === 'ignorada' ? '🚫 Ignorada' : st === 'vencida' ? '⚠ Vencida' : 'Confirmada'}</span>
+      <div class="meta">Vencimento: ${formatarDataBR(c.vencimento)}${c.descricao ? ' · ' + esc(c.descricao) : ''}${c.pago && c.pagoEm ? ' · pago em ' + formatarDataBR(c.pagoEm) : ''}${contaAConfirmar(c) ? ' · <strong>conta a confirmar</strong>: é nossa mesmo? Confirme para entrar nos totais/fluxo, ou ignore para desconsiderar o valor' : ''}${contaIgnorada(c) ? ' · ignorada' + (c.ignoracaoOperadorNome ? ' por ' + esc(c.ignoracaoOperadorNome) : '') + (c.ignoradaEm ? ' em ' + formatarDataBR(c.ignoradaEm) : '') + ' · valor desconsiderado, não volta' : ''}${c.confirmacaoOperadorNome && situacaoConta(c) === 'confirmada' ? ' · confirmada por ' + esc(c.confirmacaoOperadorNome) : ''}</div>
       </div>
       <div class="preco">${BRL(c.valor)}</div>
       <div class="linha" style="flex-wrap:wrap;gap:4px">
-        ${contaAConfirmar(c) ? `<button class="btn peq" data-conta-confirmar="${c.id}">✔ Confirmar conta</button>` : ''}
-        <button class="btn ${c.pago || contaAConfirmar(c) ? 'sec' : ''} peq" data-conta-pagar="${c.id}">${c.pago ? 'Desmarcar pago' : 'Marcar pago'}</button>
+        ${contaAConfirmar(c) ? `<button class="btn peq" data-conta-confirmar="${c.id}">✔ Confirmar — é nossa</button>
+        <button class="btn sec peq" data-conta-ignorar="${c.id}">🚫 Ignorar — não é nossa</button>` :
+        contaIgnorada(c) ? `<button class="btn sec peq" data-conta-excluir="${c.id}">Excluir</button>` : `
+        <button class="btn ${c.pago ? 'sec' : ''} peq" data-conta-pagar="${c.id}">${c.pago ? 'Desmarcar pago' : 'Marcar pago'}</button>
         <label style="margin:0">Situação <select data-conta-situacao="${c.id}" style="width:auto">
-          <option value="a-confirmar" ${situacaoConta(c) === 'a-confirmar' ? 'selected' : ''}>A confirmar</option>
+          <option value="a-confirmar">A confirmar</option>
           <option value="confirmada" ${situacaoConta(c) === 'confirmada' ? 'selected' : ''}>Confirmada</option>
           <option value="paga" ${situacaoConta(c) === 'paga' ? 'selected' : ''}>Paga</option>
         </select></label>
-        <button class="btn sec peq" data-conta-excluir="${c.id}">Excluir</button>
+        <button class="btn sec peq" data-conta-excluir="${c.id}">Excluir</button>`}
       </div></div>`;
   }).join('') : '<p class="sub">Nenhuma conta neste filtro.</p>';
   el.querySelectorAll('[data-conta-confirmar]').forEach(b => b.onclick = () => confirmarContaPagar(b.dataset.contaConfirmar));
+  el.querySelectorAll('[data-conta-ignorar]').forEach(b => b.onclick = () => { if (confirm('Ignorar esta conta? O valor será desconsiderado, sai dos totais e do fluxo, e não volta ao reimportar a nota.')) ignorarContaPagar(b.dataset.contaIgnorar); });
   el.querySelectorAll('[data-conta-situacao]').forEach(sel => sel.onchange = () => alterarSituacaoConta(sel.dataset.contaSituacao, sel.value));
   el.querySelectorAll('[data-conta-pagar]').forEach(b => b.onclick = () => alternarContaPaga(b.dataset.contaPagar));
   el.querySelectorAll('[data-conta-excluir]').forEach(b => b.onclick = () => { if (confirm('Excluir esta conta?')) excluirContaPagar(b.dataset.contaExcluir); });

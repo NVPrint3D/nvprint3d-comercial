@@ -286,10 +286,11 @@
         <h2>Contas cadastradas</h2>
         <label for="filtroContas">Mostrar</label>
         <select id="filtroContas" style="width:auto">
-          <option value="">Todas as situações</option>
+          <option value="">Todas (sem ignoradas)</option>
           <option value="a-confirmar">❓ Só a confirmar</option>
           <option value="confirmada">Só confirmadas</option>
           <option value="paga">Só pagas</option>
+          <option value="ignorada">🚫 Só ignoradas</option>
         </select>
         <div id="resumoContas" style="margin-top:10px"></div>
         <div id="listaContas" style="margin-top:10px"></div>
@@ -314,6 +315,7 @@
             <div><label for="pPeso">Peso (g)</label><input id="pPeso" type="number" min="0" step="1" placeholder="100"></div>
             <div><label for="pTempo">Tempo de impressão (h)</label><input id="pTempo" type="number" min="0" step="0.5" placeholder="4"></div>
             <div><label for="pCodigo">Código de barras</label><input id="pCodigo" placeholder="Ex.: 7891234567890"></div>
+            <div><label for="pCodigoAlternativo">Código de barras do pacote (opcional)</label><input id="pCodigoAlternativo" placeholder="Ex.: código da caixa/pacote"></div>
           </div>
         </div>
         <label for="pCategoria">Categoria</label>
@@ -380,7 +382,7 @@
       <h2>Importar nota fiscal (XML ou PDF)</h2>
       <div class="card">
         <p class="sub"><strong>Prefira o XML da NF-e</strong> (o arquivo que o fornecedor manda por e-mail): ele traz código de barras, quantidade, custo e chave exatos. O <strong>PDF (DANFE)</strong> também entra, mas é só a folha impressa: normalmente <strong>não traz código de barras</strong> dos itens, então confira a prévia item a item antes de importar. <strong>Cada nota entra uma única vez:</strong> se a mesma NF-e for selecionada de novo, o app bloqueia e não soma o estoque outra vez. O preço de venda nasce sugerido pela porcentagem sobre o custo (editável em massa ou por produto). Imagem de produto <strong>não</strong> é buscada sozinha: use Ajustes &gt; Imagens dos produtos e revise as candidatas antes de aplicar.</p>
-        <input type="file" id="inputNfe" accept=".xml,.pdf,text/xml,application/pdf" multiple>
+        <input type="file" id="inputNfe" accept=".xml,.pdf,.zip,text/xml,application/pdf,application/zip" multiple>
         <div id="resultadoNfe" style="margin-top:12px"></div>
         <button class="btn sec" id="btnVoltarNfe">Voltar aos ajustes</button>
       </div>
