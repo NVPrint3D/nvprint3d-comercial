@@ -4321,7 +4321,107 @@ function ligarEventos() {
     mostrarMsg($('msgConta'), '✅ Conta adicionada: ' + r.conta.fornecedor + ' — ' + BRL(r.conta.valor) + ' vencendo em ' + formatarDataBR(r.conta.vencimento) + '.', 'ok');
   };
 }
+
+/* ---------- atualização automática do app (service worker) ----------
+   Ao abrir/entrar/voltar, procura versão nova ativamente. Quando a
+   versão nova assume, recarrega uma única vez para mostrar o código
+   novo — sem Ctrl+F5. Se houver trabalho não salvo (formulário
+   digitado, orçamento montando, carrinho com itens), não recarrega no
+   meio: mostra aviso e atualiza ao tocar ou na próxima entrada. */
+let formularioSujo = false;
+let atualizacaoPendente = false;
+function marcarFormularioSujo() { formularioSujo = true; }
+function limparFormularioSujo() { formularioSujo = false; }
+function temTrabalhoNaoSalvo() {
+  if (formularioSujo) return true;
+  try { if (typeof orcItensTemp !== 'undefined' && orcItensTemp.length) return true; } catch (e) {}
+  try {
+    const u = (typeof usuarioAtual === 'function') ? usuarioAtual() : null;
+    if (u && Array.isArray(u.carrinho) && u.carrinho.length) return true;
+  } catch (e) {}
+  return false;
+}
+function mostrarAvisoNovaVersao(aoTocar) {
+  if (typeof document === 'undefined' || !document.body || !document.createElement) return null;
+  let aviso = document.getElementById ? document.getElementById('avisoNovaVersao') : null;
+  if (!aviso) {
+    aviso = document.createElement('button');
+    aviso.id = 'avisoNovaVersao';
+    aviso.type = 'button';
+    aviso.className = 'aviso-nova-versao';
+    aviso.textContent = 'Nova versão disponível — toque para atualizar';
+    document.body.appendChild(aviso);
+  }
+  aviso.onclick = aoTocar;
+  return aviso;
+}
+function iniciarAtualizacaoAutomatica(opcoes) {
+  const op = opcoes || {};
+  const nav = op.navigator || (typeof navigator !== 'undefined' ? navigator : null);
+  const doc = op.document || (typeof document !== 'undefined' ? document : null);
+  const win = op.window || (typeof window !== 'undefined' ? window : null);
+  const storage = op.sessionStorage || (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+  const recarregar = op.recarregar || (() => { if (win && win.location) win.location.reload(); });
+  const trabalhoNaoSalvo = op.temTrabalhoNaoSalvo || temTrabalhoNaoSalvo;
+  const mostrarAviso = op.mostrarAviso || mostrarAvisoNovaVersao;
+  const intervaloMs = op.intervaloMs || 5 * 60 * 1000;
+  if (!nav || !nav.serviceWorker || typeof nav.serviceWorker.register !== 'function') return null;
+  const sw = nav.serviceWorker;
+  const tinhaControlador = !!sw.controller;
+  let registro = null;
+  let verificando = false;
+  let recarregandoPorAtualizacao = false;
+
+  function jaRecarregouRecente() {
+    try {
+      const t = storage && Number(storage.getItem('nv_atualizou_em'));
+      return !!t && (Date.now() - t) < 60 * 1000;
+    } catch (e) { return false; }
+  }
+  function recarregarUmaVez() {
+    if (recarregandoPorAtualizacao || jaRecarregouRecente()) return false;
+    recarregandoPorAtualizacao = true;
+    try { if (storage) storage.setItem('nv_atualizou_em', String(Date.now())); } catch (e) {}
+    recarregar();
+    return true;
+  }
+  function versaoNovaAssumiu() {
+    if (!tinhaControlador) return; // primeira instalação: nada a recarregar
+    if (trabalhoNaoSalvo()) {
+      atualizacaoPendente = true;
+      mostrarAviso(() => { atualizacaoPendente = false; limparFormularioSujo(); recarregarUmaVez(); });
+      return;
+    }
+    recarregarUmaVez();
+  }
+  function verificarAtualizacao() {
+    if (!registro || verificando || typeof registro.update !== 'function') return Promise.resolve(false);
+    verificando = true;
+    return Promise.resolve().then(() => registro.update())
+      .then(() => true).catch(() => false)
+      .then(r => { verificando = false; return r; });
+  }
+
+  if (typeof sw.addEventListener === 'function') sw.addEventListener('controllerchange', versaoNovaAssumiu);
+  if (doc && typeof doc.addEventListener === 'function') {
+    doc.addEventListener('input', e => {
+      const el = e && e.target;
+      if (el && /INPUT|SELECT|TEXTAREA/.test(el.tagName || '') && el.id !== 'buscaTexto') marcarFormularioSujo();
+    }, true);
+    doc.addEventListener('visibilitychange', () => { if (!doc.hidden) verificarAtualizacao(); });
+  }
+  if (win && typeof win.addEventListener === 'function') win.addEventListener('focus', verificarAtualizacao);
+  const timer = (typeof setInterval === 'function') ? setInterval(verificarAtualizacao, intervaloMs) : null;
+
+  const pronto = Promise.resolve()
+    .then(() => sw.register('sw.js', { updateViaCache: 'none' }))
+    .then(reg => { registro = reg; return verificarAtualizacao(); })
+    .catch(() => false);
+  return { pronto, verificarAtualizacao, versaoNovaAssumiu, recarregarUmaVez, timer, get registro() { return registro; } };
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+  iniciarAtualizacaoAutomatica();
   ligarEventos();
   normalizarProprietario();
   if (usuarioAtual()) mostrarTelaApp();
