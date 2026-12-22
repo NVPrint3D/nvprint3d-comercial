@@ -61,7 +61,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
   };
 }
 function novoProduto(d) {
-  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', codigoAlternativo: d.codigoAlternativo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, parseInt(d.estoqueIdeal) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
+  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', codigoAlternativo: d.codigoAlternativo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, parseInt(d.estoqueIdeal) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', marca: d.marca || '', ncm: d.ncm || '', cest: d.cest || '', cfop: d.cfop || '', unidadeNota: d.unidadeNota || '', observacaoNota: d.observacaoNota || '', descricao: d.descricao || '', fotos: d.fotos || [] };
 }
 
 /* ---------- autenticação ---------- */
@@ -434,7 +434,7 @@ function renderizarCatalogo() {
     (!filtroReporCatalogo || precisaRepor(p)) &&
     (filtroTipoCatalogo === 'todos' || (filtroTipoCatalogo === '3d' ? p.tipo === '3d' : p.tipo !== '3d')) &&
     (!filtroCategoriaCatalogo || p.categoria === filtroCategoriaCatalogo) &&
-    (!termo || (p.nome + ' ' + p.categoria + ' ' + (p.descricao || '') + ' ' + (p.codigo || '') + ' ' + (p.codigoAlternativo || '') + ' ' + (p.codigoFornecedor || '')).toLowerCase().includes(termo)));
+    (!termo || (p.nome + ' ' + p.categoria + ' ' + (p.marca || '') + ' ' + (p.ncm || '') + ' ' + (p.descricao || '') + ' ' + (p.codigo || '') + ' ' + (p.codigoAlternativo || '') + ' ' + (p.codigoFornecedor || '')).toLowerCase().includes(termo)));
   const chkTodos = $('selecionarTodosProdutos');
   if (chkTodos) {
     chkTodos.checked = lista.length > 0 && lista.every(p => produtosSelecionados.has(p.id));
@@ -454,7 +454,7 @@ function renderizarCatalogo() {
         <strong>${esc(p.nome)}</strong> ${p.fotos && p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
         <div class="preco">${BRL(p.preco)}${(p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>
         ${(p.unidadesPacote||1)>1?`<div class="meta">Pacote c/${p.unidadesPacote}: ${p.precoPacote?BRL(p.precoPacote):'—'} · custo un. ${BRL(p.custo)} · custo pacote ${BRL(p.custoPacote||p.custo*p.unidadesPacote)}</div>`:''}
-        <div class="meta">${esc(p.categoria || '')} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${p.estoque}${precisaRepor(p) ? ' ⚠ repor (mín. ' + estoqueMinimoDe(p) + ')' : ''}${estoqueIdealDe(p) ? ' · ideal ' + estoqueIdealDe(p) : ''}${(p.unidadesPacote||1)>1?' un. (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
+        <div class="meta">${esc(p.categoria || '')}${p.marca ? ' · ' + esc(p.marca) : ''}${p.codigo ? ' · cód. barras ' + esc(p.codigo) : ''}${p.codigoAlternativo ? ' · pacote ' + esc(p.codigoAlternativo) : ''} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${p.estoque}${precisaRepor(p) ? ' ⚠ repor (mín. ' + estoqueMinimoDe(p) + ')' : ''}${estoqueIdealDe(p) ? ' · ideal ' + estoqueIdealDe(p) : ''}${(p.unidadesPacote||1)>1?' un. (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
       </div>
       <div class="linha">
         <button class="btn peq" data-vender="${p.id}">🛒 Vender</button>
@@ -729,6 +729,10 @@ function abrirFormProduto(id) {
   if ($('pUnidadesPacote')) $('pUnidadesPacote').value = p ? (p.unidadesPacote || 1) : 1;
   if ($('pPrecoPacote')) $('pPrecoPacote').value = p ? (p.precoPacote || '') : '';
   $('pFornecedor').value = p ? p.fornecedor : '';
+  if ($('pMarca')) $('pMarca').value = p ? (p.marca || '') : '';
+  if ($('pNcm')) $('pNcm').value = p ? (p.ncm || '') : '';
+  if ($('pUnidadeNota')) $('pUnidadeNota').value = p ? (p.unidadeNota || '') : '';
+  if ($('pCodigoFornecedor')) $('pCodigoFornecedor').value = p ? (p.codigoFornecedor || '') : '';
   $('pDescricao').value = p ? p.descricao : '';
   fotosTemporarias = p ? [...p.fotos] : [];
   const lf = limiteFotos(u);
@@ -765,6 +769,11 @@ function salvarProduto() {
     peso: parseFloat($('pPeso').value) || 0, tempo: parseFloat($('pTempo').value) || 0,
     codigo: $('pCodigo').value.trim(), codigoAlternativo: (($('pCodigoAlternativo') || {}).value || '').trim(), categoria: $('pCategoria').value.trim() || detectarCategoria(nome),
     preco, estoque: Math.max(0, parseInt($('pEstoque').value) || 0), estoqueMinimo: Math.max(0, parseInt(($('pEstoqueMinimo')||{}).value) || 0), estoqueIdeal: Math.max(0, parseInt(($('pEstoqueIdeal')||{}).value) || 0), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
+    marca: (($('pMarca') || {}).value || '').trim(), ncm: (($('pNcm') || {}).value || '').trim(),
+    unidadeNota: (($('pUnidadeNota') || {}).value || '').trim(),
+    codigoFornecedor: (($('pCodigoFornecedor') || {}).value || '').trim() || (existente ? (existente.codigoFornecedor || '') : ''),
+    cest: existente ? (existente.cest || '') : '', cfop: existente ? (existente.cfop || '') : '',
+    observacaoNota: existente ? (existente.observacaoNota || '') : '',
     descricao: $('pDescricao').value.trim(), fotos: [...fotosTemporarias], pacoteManual: true, pacoteConvertido: true
   };
   if (produtoEditandoId) {
@@ -968,6 +977,15 @@ function buscarCodigo(codigo) {
   }
 }
 
+/* Marca no nome da nota: sufixo após o último " - " (padrão Reval).
+   Sem inventar: sem sufixo claro, fica vazio. */
+function extrairMarca(nome) {
+  const partes = String(nome || '').split(' - ');
+  if (partes.length < 2) return '';
+  const marca = partes[partes.length - 1].trim();
+  if (marca.length < 2 || marca.length > 40 || /^\d+$/.test(marca)) return '';
+  return marca;
+}
 /* ---------- importar NF-e (XML) ---------- */
 function parseNfe(texto) {
   const xml = new DOMParser().parseFromString(texto, 'text/xml');
@@ -979,7 +997,13 @@ function parseNfe(texto) {
     const ean = txt('cEAN').trim(), eanTrib = txt('cEANTrib').trim();
     const codigo = eanValido(ean) ? ean : '';
     const codigoAlternativo = eanValido(eanTrib) && eanTrib !== codigo ? eanTrib : '';
-    return { nome: txt('xProd'), codigo, codigoAlternativo, semGtin: !codigo, codigoFornecedor: txt('cProd'), qtd: parseFloat(txt('qCom'))||0, custo: parseFloat(txt('vUnCom'))||0, total: parseFloat(txt('vProd'))||0, fornecedor };
+    const nome = txt('xProd');
+    return { nome, marca: extrairMarca(nome), codigo, codigoAlternativo, semGtin: !codigo,
+      codigoFornecedor: txt('cProd'), ncm: txt('NCM'), cest: txt('CEST'), cfop: txt('CFOP'),
+      unidadeNota: txt('uCom'), unidadeTrib: txt('uTrib'),
+      qtdTrib: parseFloat(txt('qTrib')) || 0, custoTrib: parseFloat(txt('vUnTrib')) || 0,
+      observacaoNota: tag(det, 'infAdProd'),
+      qtd: parseFloat(txt('qCom'))||0, custo: parseFloat(txt('vUnCom'))||0, total: parseFloat(txt('vProd'))||0, fornecedor };
   }).filter(i=>i.nome);
   const inf = xml.getElementsByTagName('infNFe')[0];
   const idAttr = inf ? (inf.getAttribute('Id') || '') : '';
@@ -1161,12 +1185,16 @@ function termoBuscaImagem(nome) {
 }
 /* Só EAN exato. Retorna candidata ou null — NÃO aplica nada. */
 async function buscarImagemPorEan(prod) {
-  const codigo = String(prod.codigo || '').replace(/\D/g, '');
-  if (!/^\d{8,14}$/.test(codigo)) return null;
-  for (const host of ['world.openproductsfacts.org', 'world.openfoodfacts.org', 'world.openbeautyfacts.org']) {
-    const d = await buscarJsonTimeout(`https://${host}/api/v2/product/${codigo}.json?fields=product_name,image_front_url,image_url`);
-    const img = d && d.product && (d.product.image_front_url || d.product.image_url);
-    if (img) return { url: img, tipo: 'ean', fonte: host.replace('world.', '').replace('.org', '') + ' (código de barras ' + codigo + ')' };
+  /* SOMENTE EAN exato: principal e, se não achar, o do pacote. */
+  const codigos = [prod.codigo, prod.codigoAlternativo]
+    .map(c => String(c || '').replace(/\D/g, ''))
+    .filter((c, i, a) => /^\d{8,14}$/.test(c) && a.indexOf(c) === i);
+  for (const codigo of codigos) {
+    for (const host of ['world.openproductsfacts.org', 'world.openfoodfacts.org', 'world.openbeautyfacts.org']) {
+      const d = await buscarJsonTimeout(`https://${host}/api/v2/product/${codigo}.json?fields=product_name,image_front_url,image_url`);
+      const img = d && d.product && (d.product.image_front_url || d.product.image_url);
+      if (img) return { url: img, tipo: 'ean', fonte: host.replace('world.', '').replace('.org', '') + ' (código de barras ' + codigo + ')' };
+    }
   }
   return null;
 }
@@ -1197,6 +1225,38 @@ function aplicarImagemRevisada(prod, cand) {
   return true;
 }
 let buscandoImagens = false;
+let pararBuscaImagens = false;
+/* Procurar fotos SOMENTE pelo código de barras (EAN exato principal e
+   do pacote), produtos sem foto. Mostra prévia p/ revisão — nada é
+   anexado sem confirmação; foto própria nunca é trocada. */
+async function buscarFotosPorEan(el) {
+  if (buscandoImagens) return;
+  const u = garantirNfe(usuarioAtual()); if (!u) return;
+  const alvos = u.produtos.filter(x => !(x.fotos && x.fotos.length) && (eanValido(x.codigo) || eanValido(x.codigoAlternativo)));
+  const destino = el || $('progressoImagens');
+  if (!alvos.length) { if (destino) { destino.innerHTML = '<div class="aviso">Nenhum produto sem foto com código de barras para procurar.</div>' + (el ? botoesNfeHTML(u) : ''); if (el) ligarBotoesNfe(el); } return; }
+  buscandoImagens = true; pararBuscaImagens = false; propostasImagem = [];
+  let comEan = 0; const semImagem = [];
+  try {
+    for (let i = 0; i < alvos.length; i++) {
+      if (pararBuscaImagens) break;
+      if (destino) {
+        destino.innerHTML = `<div class="aviso">🖼 Procurando fotos pelo código de barras… ${i + 1}/${alvos.length} (encontradas: ${comEan}). Nada é anexado sem você conferir. <button class="btn sec peq" id="btnPararBuscaImagens">Parar</button></div>`;
+        const bp = destino.querySelector ? destino.querySelector('#btnPararBuscaImagens') : null;
+        if (bp) bp.onclick = () => { pararBuscaImagens = true; };
+      }
+      const cand = await buscarImagemPorEan(alvos[i]);
+      alvos[i].fotoBuscaTentadaEm = new Date().toISOString();
+      if (cand) { propostasImagem.push({ produtoId: alvos[i].id, nome: alvos[i].nome, candidatas: [cand] }); comEan++; }
+      else semImagem.push(alvos[i].nome);
+    }
+  } finally { buscandoImagens = false; }
+  salvarDB();
+  if (destino) {
+    destino.innerHTML = htmlRevisaoImagens(comEan, 0, semImagem.length, semImagem) + (el ? botoesNfeHTML(u) : '');
+    ligarRevisaoImagens(destino); if (el) ligarBotoesNfe(el);
+  }
+}
 let propostasImagem = []; // [{produtoId, nome, candidatas:[...]}] aguardando revisão
 /* Busca MANUAL com revisão: coleta candidatas e MOSTRA; não aplica nada
    sozinha (nem EAN). Aplicar = botão na revisão. */
@@ -1222,9 +1282,11 @@ async function buscarImagensImportados(el) {
   const destino = el || $('progressoImagens');
   if (destino) { destino.innerHTML = htmlRevisaoImagens(comEan, soNome, semNada) + (el ? botoesNfeHTML(u) : ''); ligarRevisaoImagens(destino); if (el) ligarBotoesNfe(el); }
 }
-function htmlRevisaoImagens(comEan, soNome, semNada) {
+function htmlRevisaoImagens(comEan, soNome, semNada, semImagemNomes) {
+  const listaSem = (semImagemNomes && semImagemNomes.length)
+    ? `<div class="card" style="margin:10px 0"><strong>Sem imagem encontrada (${semImagemNomes.length})</strong><p class="sub">Ficam sem foto por enquanto — fotografe o produto (Catálogo &gt; Editar &gt; foto) ou use a pasta de imagens do fornecedor:</p><ul class="lista-simples">${semImagemNomes.slice(0, 50).map(n => '<li>' + esc(n) + '</li>').join('')}${semImagemNomes.length > 50 ? '<li>… e mais ' + (semImagemNomes.length - 50) + '</li>' : ''}</ul></div>` : '';
   if (!propostasImagem.length)
-    return `<div class="aviso">🖼 Nenhuma candidata encontrada nas fontes livres (${semNada} produto(s) sem foto). Papelaria brasileira quase não está nessas bases — o certo é fotografar: Catálogo &gt; Editar &gt; foto.</div>`;
+    return `<div class="aviso">🖼 Nenhuma candidata encontrada nas fontes livres (${semNada} produto(s) sem foto). Papelaria brasileira quase não está nessas bases — o certo é fotografar: Catálogo &gt; Editar &gt; foto.</div>` + listaSem;
   const linha = pr => `<div class="produto"><div class="info"><strong>${esc(pr.nome)}</strong>
       <div class="meta">${pr.candidatas[0].tipo === 'ean' ? '✅ Código de barras exato — confira e aplique' : '⚠ Só busca por nome (ilustrativa) — só use se for MESMO este produto'}</div>
       <div class="linha" style="flex-wrap:wrap;gap:8px;margin-top:6px">${pr.candidatas.map((c, ci) => `
@@ -1234,7 +1296,7 @@ function htmlRevisaoImagens(comEan, soNome, semNada) {
   return `<div class="card" style="margin:10px 0"><strong>🖼 Revisar imagens antes de aplicar</strong>
     <p class="sub">${comEan} por código de barras exato · ${soNome} só por nome (ilustrativa, confira uma a uma) · ${semNada} sem candidata. Toque na foto para ver maior. Nada entra sem você tocar em "Usar esta".</p>
     ${comEan ? `<p><button class="btn" id="btnAplicarEanImagens">Aplicar as ${comEan} de código de barras exato</button></p>` : ''}
-    <div id="listaRevisaoImagens">${propostasImagem.map(linha).join('')}</div></div>`;
+    <div id="listaRevisaoImagens">${propostasImagem.map(linha).join('')}</div></div>` + listaSem;
 }
 function ligarRevisaoImagens(el) {
   const u = usuarioAtual(); if (!u || !el) return;
@@ -1427,7 +1489,7 @@ function botoesNfeHTML(u) {
       <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <input id="margemNfeMassa" type="number" min="0" step="1" value="${margemRevenda(u)}" style="width:90px"> <span>%</span>
         <button class="btn" id="btnAplicarMargemNfe">Aplicar % em todos (${importados.length})</button>
-        ${semFoto ? `<button class="btn sec" id="btnImagensNfe">Buscar imagens e revisar (${semFoto} sem foto)</button>` : ''}
+        ${semFoto ? `<button class="btn sec" id="btnImagensNfe">🖼 Procurar fotos pelo código de barras (${semFoto} sem foto)</button>` : ''}
         ${contarFotosAutomaticas(u) ? `<button class="btn sec" id="btnRemoverImagensAuto">🧹 Remover imagens automáticas (${contarFotosAutomaticas(u)})</button>` : ''}
       </p>
       <details><summary>Ajustar preço manual por produto</summary>
@@ -1446,7 +1508,7 @@ function ligarBotoesNfe(el) {
   const bz = $('btnZerarEstoqueNfe'); if (bz) bz.onclick = () => zerarEstoqueImportadoNfe(el);
   const bp = $('btnConverterPacotesNfe'); if (bp) bp.onclick = () => converterPacotesImportados(el);
   const bm = $('btnAplicarMargemNfe'); if (bm) bm.onclick = () => aplicarMargemImportados(el);
-  const bi = $('btnImagensNfe'); if (bi) bi.onclick = () => buscarImagensImportados(el);
+  const bi = $('btnImagensNfe'); if (bi) bi.onclick = () => buscarFotosPorEan(el);
   const brm = $('btnRemoverImagensAuto'); if (brm) brm.onclick = acaoRemoverImagensAutomaticas;
   el.querySelectorAll('[data-preco-manual]').forEach(b => b.onclick = () => salvarPrecoManualNfe(b.dataset.precoManual, ($('precoManual-' + b.dataset.precoManual) || {}).value, el));
   el.querySelectorAll('[data-pct-produto]').forEach(b => b.onclick = () => aplicarPctProdutoNfe(b.dataset.pctProduto, ($('pctProduto-' + b.dataset.pctProduto) || {}).value, el));
@@ -1678,6 +1740,13 @@ async function importarNfe(arquivos) {
         if (!ex.codigo && it.codigo) ex.codigo = it.codigo;
         if (it.codigoAlternativo && it.codigoAlternativo !== ex.codigo) ex.codigoAlternativo = it.codigoAlternativo;
         if (it.nome) ex.nome = it.nome; /* nome da nota mais nova */
+        if (it.marca) ex.marca = it.marca;
+        if (it.ncm) ex.ncm = it.ncm;
+        if (it.cest) ex.cest = it.cest;
+        if (it.cfop) ex.cfop = it.cfop;
+        if (it.unidadeNota) ex.unidadeNota = it.unidadeNota;
+        if (it.observacaoNota) ex.observacaoNota = it.observacaoNota;
+        if (it.codigoFornecedor) ex.codigoFornecedor = it.codigoFornecedor;
       }
       if (ex) {
         if (soCadastro) {
@@ -1690,7 +1759,7 @@ async function importarNfe(arquivos) {
         movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote) ex.precoPacote = precoPacote; ex.preco = precoVenda; ex.categoria = detectarCategoria(it.nome); somados++; continue;
       }
       if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
-      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, codigoAlternativo: it.codigoAlternativo || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
+      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, codigoAlternativo: it.codigoAlternativo || '', marca: it.marca || '', ncm: it.ncm || '', cest: it.cest || '', cfop: it.cfop || '', unidadeNota: it.unidadeNota || '', observacaoNota: it.observacaoNota || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
       u.produtos.push(novo);
       if (!soCadastro) registrarMovimentacaoEstoque(u, novo, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e', null, 0, qtd);
       movimentos.push({ produtoId: novo.id, qtd: soCadastro ? 0 : qtd, criado: true, soCadastro }); novos++;
@@ -1710,7 +1779,14 @@ async function importarNfe(arquivos) {
     u.ultimaImportacaoNfe = { em: new Date().toISOString(), notas: registro, movimentos, contasDuplicatas: idsContasDuplicatas };
     salvarDB(); renderizarCatalogo();
     ev.target.textContent = 'Importado ✓';
-    $('msgImportacaoNfe').innerHTML = `<div class="${barrados ? 'aviso' : 'ok'}">Importação concluída${soCadastro ? ' (só cadastro, sem somar estoque)' : ' uma única vez'}: ${novos} novos · ${somados} ${soCadastro ? 'atualizados (custo da nota, estoque/preço mantidos)' : 'estoque somado'}${barrados ? ' · ' + barrados + ' barrados pelo limite do plano Grátis (30 produtos)' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo.${contasCriadas ? ' ' + contasCriadas + ' duplicata(s) a vencer entraram como <strong>contas a confirmar</strong> na aba Contas: confirme se são de vocês ou ignore para desconsiderar o valor.' : ''}${dupVencidas ? ' ' + dupVencidas + ' duplicata(s) já vencida(s) foram desconsideradas (consideradas já pagas).' : ''} Errou? Use "Desfazer última importação" abaixo.</div>`;
+    const itensValidos = itens.filter(i => chavesValidas.has(i.chaveNota));
+    const semBarraQtd = new Set(itensValidos.filter(i => i.semGtin).map(i => i.codigoFornecedor || nomeNormalizado(i.nome))).size;
+    const nomesEanRel = new Map();
+    itensValidos.forEach(i => { if (i.codigo) { if (!nomesEanRel.has(i.codigo)) nomesEanRel.set(i.codigo, new Set()); nomesEanRel.get(i.codigo).add(nomeNormalizado(i.nome)); } });
+    const conflitosQtd = [...nomesEanRel.values()].filter(s => s.size > 1).length;
+    const idsAfetados = [...new Set(movimentos.map(m => m.produtoId))];
+    const semFotoQtd = idsAfetados.filter(id => { const p = u.produtos.find(x => x.id === id); return p && !(p.fotos && p.fotos.length); }).length;
+    $('msgImportacaoNfe').innerHTML = `<div class="${barrados ? 'aviso' : 'ok'}"><strong>Relatório da importação:</strong> ${novos} produto(s) novo(s) · ${somados} atualizado(s)${soCadastro ? ' (só cadastro, sem somar estoque; custo da nota, estoque/preço mantidos)' : ' (estoque somado)'} · ${semBarraQtd} sem código de barras · ${conflitosQtd} conflito(s) de EAN (mesmo código, nomes diferentes) · ${semFotoQtd} sem foto${semFotoQtd ? ' — use o botão &quot;Procurar fotos pelo código de barras&quot; abaixo' : ''}${barrados ? ' · ' + barrados + ' barrados pelo limite do plano Grátis (30 produtos)' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo.${contasCriadas ? ' ' + contasCriadas + ' duplicata(s) a vencer entraram como <strong>contas a confirmar</strong> na aba Contas: confirme se são de vocês ou ignore para desconsiderar o valor.' : ''}${dupVencidas ? ' ' + dupVencidas + ' duplicata(s) já vencida(s) foram desconsideradas (consideradas já pagas).' : ''} Errou? Use "Desfazer última importação" abaixo.</div>`;
     const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el);
   };
   el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
@@ -1956,8 +2032,8 @@ function linkComprovanteWhatsApp(v) {
 }
 function csvCelula(v) { return '"' + String(v ?? '').replace(/"/g, '""') + '"'; }
 function gerarCsvProdutos(u) {
-  const linhas = [['nome','categoria','codigo_barras','codigo_barras_pacote','estoque','estoque_minimo','estoque_ideal','custo_un','preco_un','unidades_pacote','preco_pacote','fornecedor'].join(';')];
-  u.produtos.forEach(p => linhas.push([p.nome, p.categoria || '', p.codigo || '', p.codigoAlternativo || '', p.estoque || 0, estoqueMinimoDe(p), estoqueIdealDe(p), (p.custo || 0).toFixed(2).replace('.', ','), (p.preco || 0).toFixed(2).replace('.', ','), p.unidadesPacote || 1, (p.precoPacote || 0).toFixed(2).replace('.', ','), p.fornecedor || ''].map(csvCelula).join(';')));
+  const linhas = [['nome','categoria','codigo_barras','codigo_barras_pacote','marca','ncm','unidade_nota','estoque','estoque_minimo','estoque_ideal','custo_un','preco_un','unidades_pacote','preco_pacote','fornecedor'].join(';')];
+  u.produtos.forEach(p => linhas.push([p.nome, p.categoria || '', p.codigo || '', p.codigoAlternativo || '', p.marca || '', p.ncm || '', p.unidadeNota || '', p.estoque || 0, estoqueMinimoDe(p), estoqueIdealDe(p), (p.custo || 0).toFixed(2).replace('.', ','), (p.preco || 0).toFixed(2).replace('.', ','), p.unidadesPacote || 1, (p.precoPacote || 0).toFixed(2).replace('.', ','), p.fornecedor || ''].map(csvCelula).join(';')));
   return '\uFEFF' + linhas.join('\r\n');
 }
 function gerarCsvVendas(u) {
@@ -3717,6 +3793,7 @@ function ligarEventos() {
   $('btnImportarNfe').onclick = () => mostrarAba('nfe');
   const bRemImg = $('btnRemoverImagensAjustes'); if (bRemImg) bRemImg.onclick = acaoRemoverImagensAutomaticas;
   const bBusImg = $('btnBuscarImagensAjustes'); if (bBusImg) bBusImg.onclick = () => buscarImagensImportados($('msgImagensAjustes'));
+  const bBusEan = $('btnBuscarFotosEanAjustes'); if (bBusEan) bBusEan.onclick = () => buscarFotosPorEan($('msgImagensAjustes'));
   const bPasta = $('btnPastaImagens'); if (bPasta) bPasta.onclick = () => $('inputPastaImagens').click();
   const bArqImg = $('btnArquivosImagens'); if (bArqImg) bArqImg.onclick = () => $('inputArquivosImagens').click();
   const inpPasta = $('inputPastaImagens'); if (inpPasta) inpPasta.onchange = e => { selecionarImagensPasta(e.target.files); e.target.value = ''; };

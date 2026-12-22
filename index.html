@@ -338,6 +338,12 @@
         </div>
         <label for="pFornecedor">Fornecedor</label>
         <input id="pFornecedor" placeholder="Opcional">
+        <div class="grid2">
+          <div><label for="pMarca">Marca</label><input id="pMarca" placeholder="Ex.: CIS, Faber-Castell"></div>
+          <div><label for="pCodigoFornecedor">Código do fornecedor</label><input id="pCodigoFornecedor" placeholder="Ex.: código na nota Reval"></div>
+          <div><label for="pNcm">NCM</label><input id="pNcm" placeholder="Da nota fiscal"></div>
+          <div><label for="pUnidadeNota">Unidade da nota</label><input id="pUnidadeNota" placeholder="Ex.: UN, CX, PCT"></div>
+        </div>
         <label for="pDescricao">Descrição</label>
         <textarea id="pDescricao" rows="2" placeholder="Descrição do produto"></textarea>
 
@@ -547,7 +553,8 @@
           <input type="file" id="inputArquivosImagens" accept="image/*" multiple class="escondido">
         </div>
         <div class="linha" style="flex-wrap:wrap;gap:8px">
-          <button class="btn sec" id="btnBuscarImagensAjustes">🖼 Buscar imagens e revisar</button>
+          <button class="btn sec" id="btnBuscarFotosEanAjustes">🖼 Procurar fotos pelo código de barras</button>
+          <button class="btn sec" id="btnBuscarImagensAjustes">🖼 Buscar imagens e revisar (inclui nome ilustrativa)</button>
           <button class="btn perigo" id="btnRemoverImagensAjustes">🧹 Remover imagens automáticas</button>
         </div>
         <p class="sub">Remover apaga só as imagens vindas da internet/automáticas. Foto tirada por você (câmera/galeria) <strong>nunca</strong> é apagada. Num produto só: Catálogo &gt; "Remover foto da internet".</p>
