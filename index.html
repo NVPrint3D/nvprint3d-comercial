@@ -13,6 +13,7 @@
 <header class="topo">
   <div class="logo">NV<b>Print3d</b> Comercial</div>
   <div class="usuario" id="topoUsuario"></div>
+  <button class="status-salvamento escondido" id="statusSalvamento" title="Toque para sincronizar agora">💾 Salvo neste aparelho</button>
   <button class="sair escondido" id="btnOperadorTopo" title="Operador neste aparelho — toque para trocar">👤 Operador</button>
   <button class="sair escondido" id="btnSair">Sair</button>
 </header>
@@ -528,6 +529,22 @@
       </div>
 
       <div class="card">
+        <h2>Backup</h2>
+        <p class="sub" id="statusSalvamentoAjustes">💾 Salvo neste aparelho</p>
+        <p class="sub">Alteração salva <strong>na hora</strong> neste aparelho e sincroniza com o Drive em uns 8 segundos. O <strong>backup automático</strong> é a foto do dia, na pasta visível <strong>“NVPrint3D Backup”</strong> do Drive da conta mnvteste, com nome de data e hora (ex.: <code>backup-nvprint3d-2026-12-22_00-00.json</code>) e <strong>nunca sobrescreve</strong> arquivo. Tenta todo dia às <strong>00:00</strong> com o app aberto; se o aparelho/app estiver fechado, faz na primeira abertura depois da meia-noite. Mantém os <strong>últimos 30 dias</strong>. Na primeira vez o Google pede uma autorização para essa pasta; se recusar, o backup fica na pasta oculta do app como reserva. Restaurar guarda antes uma foto de segurança do estado atual.</p>
+        <div class="linha">
+          <button class="btn teal" id="btnAtivarPastaBackup">Ativar pasta “NVPrint3D Backup” no Drive</button>
+          <button class="btn sec" id="btnListarBackupsDrive">Atualizar lista de backups</button>
+          <button class="btn sec" id="btnExportarBackup">Baixar backup em arquivo (JSON)</button>
+          <button class="btn sec" id="btnImportarBackup">Restaurar backup em arquivo</button>
+          <input type="file" id="inputBackup" accept=".json,application/json" class="escondido">
+        </div>
+        <p class="sub">O arquivo é a cópia fora do Google: baixe 1x por mês e guarde no PC/pen drive.</p>
+        <div id="msgBackup"></div>
+        <div id="listaBackupsDrive" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card">
         <h2>Servidor de armazenamento</h2>
         <p class="sub">Escolha onde seus dados ficam guardados. Você pode trocar quando quiser e migrar os dados sem perder nada.</p>
         <label for="selServidor">Servidor atual</label>
@@ -537,9 +554,6 @@
         </select>
         <div class="linha">
           <button class="btn teal" id="btnMigrarDados">Migrar dados para outro servidor</button>
-          <button class="btn sec" id="btnExportarBackup">Baixar backup (JSON)</button>
-          <button class="btn sec" id="btnImportarBackup">Restaurar backup</button>
-          <input type="file" id="inputBackup" accept=".json,application/json" class="escondido">
         </div>
         <div id="msgServidor"></div>
         <p class="sub" style="margin-top:10px">No Google Drive: conecte sua conta Google e os dados são guardados na pasta oculta deste app no <strong>seu</strong> Drive — o app não acessa o resto do seu Drive. Funciona em outro aparelho entrando com a mesma conta Google.</p>

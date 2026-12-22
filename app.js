@@ -7,6 +7,7 @@
 const $ = id => document.getElementById(id);
 const BRL = v => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const hojeISO = () => new Date().toISOString().slice(0, 10);
+const hojeLocalISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 /* URL de foto segura p/ entrar em src="...": foto vem de backup importado,
@@ -45,6 +46,7 @@ function salvarDB() {
     if (window.NVDrive) NVDrive.agendarAuto();
     atualizarStatusDrive();
   }
+  if (typeof atualizarStatusSalvamento === 'function') atualizarStatusSalvamento();
 }
 let db = carregarDB();
 let sessao = null; // { usuarioId }
@@ -191,6 +193,7 @@ function sair() {
   sessao = null; localStorage.removeItem(SESSAO_KEY);
   $('telaApp').classList.add('escondido'); $('telaLogin').classList.remove('escondido');
   $('btnSair').classList.add('escondido'); $('topoUsuario').textContent = '';
+  const st = $('statusSalvamento'); if (st) st.classList.add('escondido');
 }
 function mostrarTelaApp() {
   const u = usuarioAtual();
@@ -199,9 +202,11 @@ function mostrarTelaApp() {
   $('telaApp').classList.remove('escondido');
   $('btnSair').classList.remove('escondido');
   normalizarProprietario();
-  $('topoUsuario').textContent = u.nome + (ehProprietario(u) ? ' (Proprietário)' : '');
+  $('topoUsuario').textContent = ehProprietario(u) ? 'Marco e Flávia (Proprietários)' : u.nome;
   garantirOperadores(u);
   atualizarTopoOperador();
+  atualizarStatusSalvamento();
+  agendarBackupMeiaNoite();
   carregarAjustesNaTela();
   mostrarAba('inicio');
   if (typeof setTimeout === 'function') setTimeout(sincronizarAoAbrir, 500);
@@ -3424,6 +3429,7 @@ function renderizarContaLogada(r) {
   el.innerHTML = '<p><strong>Nome:</strong> ' + esc(u.nome || '—') + '<br>' +
     '<strong>E-mail:</strong> ' + esc(u.email || '—') + '<br>' +
     '<strong>Papel:</strong> ' + (ehProprietario(u) ? 'Proprietário' : 'Usuário') + '<br>' +
+    (ehProprietario(u) ? '<strong>Proprietários:</strong> Marco e Flávia<br>' : '') +
     '<strong>Conta:</strong> Conta ilimitada (uso particular) — sem limite de produtos, vendas ou fotos<br>' +
     '<strong>Google Drive:</strong> ' + esc(estadoDriveTexto(u, r)) + '</p>';
 }
@@ -3438,6 +3444,8 @@ function carregarAjustesNaTela() {
   $('selServidor').value = u.servidor || 'local';
   renderizarContaLogada();
   atualizarStatusDrive();
+  atualizarStatusSalvamento();
+  renderizarBackupsDrive();
 }
 function salvarAjustes() {
   const u = usuarioAtual(); const a = u.ajustes;
@@ -3450,15 +3458,56 @@ function salvarAjustes() {
   salvarDB(); mostrarMsg($('msgAjustes'), 'Ajustes salvos.', 'ok'); const mp=$('msgPrecos3d'); if(mp) mostrarMsg(mp,'Preços base salvos.','ok');
 }
 
-/* ---------- servidor e migração de dados ---------- */
+/* ---------- backup: arquivo manual + foto diária no Drive ----------
+   Alteração salva na hora neste aparelho e sincroniza com o Drive em
+   ~8s. Backup de segurança é outra coisa: uma foto por dia, versionada,
+   sem sobrescrever a cada alteração (ver garantirBackupDiario). */
+function montarDadosBackup(tipo) {
+  const u = usuarioAtual();
+  const agora = new Date().toISOString();
+  return { app: 'NVPrint3d Comercial', versao: 2, exportadoEm: agora,
+    backup: { tipo: tipo || 'arquivo', data: hojeLocalISO(), criadoEm: agora,
+      produtos: (u.produtos || []).length, vendas: (u.vendas || []).length },
+    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' },
+    ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, carrinho: carrinhoDe(u),
+    orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u),
+    movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u),
+    operadores: garantirOperadores(u), nfeImportadas: u.nfeImportadas || [],
+    ultimaImportacaoNfe: u.ultimaImportacaoNfe || null, plano: 'ilimitada', planoAte: null,
+    sync: { revision: garantirDrive(u).baseRevision || 0, updatedAt: agora } };
+}
+/* Aplica dados de backup/snapshot na conta logada, sem trocar a
+   identidade dela (e-mail/papel/Google continuam os da sessão). */
+function aplicarDadosBackup(dados) {
+  if (!dados || !Array.isArray(dados.produtos) || !Array.isArray(dados.vendas))
+    throw new Error('formato inválido');
+  const u = usuarioAtual();
+  u.produtos = dados.produtos; u.vendas = dados.vendas;
+  u.carrinho = dados.carrinho || [];
+  u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || [];
+  u.movimentacoesEstoque = dados.movimentacoesEstoque || [];
+  u.fechamentosCaixa = dados.fechamentosCaixa || [];
+  u.operadores = dados.operadores || []; garantirOperadores(u);
+  u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
+  if (dados.ajustes) u.ajustes = { ...u.ajustes, ...dados.ajustes, canais: dados.ajustes.canais || u.ajustes.canais || [] };
+  u.plano = 'ilimitada'; u.planoAte = null;
+  normalizarProprietario(); // papel/plano/donoId antigos não elevam outra conta
+  salvarDB(); carregarAjustesNaTela(); renderizarCatalogo();
+  if (typeof renderizarInicio === 'function') renderizarInicio();
+  if (typeof renderizarContas === 'function') renderizarContas();
+  return u;
+}
 function exportarBackup() {
   const u = usuarioAtual();
-  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u), operadores: garantirOperadores(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null };
+  const dados = montarDadosBackup('arquivo');
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'backup-nvprint3d-' + u.email.replace(/[^a-z0-9]/gi, '_') + '.json';
+  a.download = 'backup-nvprint3d-' + hojeLocalISO() + '-' + u.email.replace(/[^a-z0-9]/gi, '_') + '.json';
   a.click();
+  mostrarMsg($('msgBackup') || $('msgServidor'),
+    'Backup em arquivo baixado (' + u.produtos.length + ' produto(s), ' + u.vendas.length +
+    ' venda(s)). Guarde fora do Google — sugestão: 1x por mês.', 'ok');
 }
 function importarBackup(arquivo) {
   const leitor = new FileReader();
@@ -3466,17 +3515,15 @@ function importarBackup(arquivo) {
     try {
       const dados = JSON.parse(leitor.result);
       if (!dados.produtos || !dados.vendas) throw new Error('formato inválido');
-      const u = usuarioAtual();
-      if (!confirm('Restaurar o backup? Os dados atuais (produtos, vendas e ajustes) serão substituídos.')) return;
-      u.produtos = dados.produtos; u.vendas = dados.vendas; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.movimentacoesEstoque = dados.movimentacoesEstoque || []; u.fechamentosCaixa = dados.fechamentosCaixa || []; u.operadores = dados.operadores || []; garantirOperadores(u); u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
-      if (dados.ajustes) u.ajustes = dados.ajustes;
-      normalizarProprietario(); // papel/plano/donoId antigos não elevam outra conta
-      salvarDB(); carregarAjustesNaTela(); renderizarCatalogo();
-      mostrarMsg($('msgServidor'), 'Backup restaurado: ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s).', 'ok');
-    } catch (e) { mostrarMsg($('msgServidor'), 'Arquivo de backup inválido.', 'erro'); }
+      if (!confirm('Restaurar o backup? Os dados atuais (produtos, vendas, contas e ajustes) serão substituídos pelos do arquivo.')) return;
+      const u = aplicarDadosBackup(dados);
+      const msg = 'Backup restaurado: ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s).';
+      mostrarMsg($('msgBackup'), msg, 'ok'); mostrarMsg($('msgServidor'), msg, 'ok');
+    } catch (e) { mostrarMsg($('msgBackup'), 'Arquivo de backup inválido.', 'erro'); mostrarMsg($('msgServidor'), 'Arquivo de backup inválido.', 'erro'); }
   };
   leitor.readAsText(arquivo);
 }
+
 function migrarDados() {
   const u = usuarioAtual();
   const origem = u.servidor === 'drive' ? 'Google Drive' : 'nuvem do app';
@@ -3505,7 +3552,7 @@ function garantirDrive(u) {
 function montarPayloadDrive(revision) {
   const u = usuarioAtual();
   return { app: 'NVPrint3d Comercial', versao: 2, exportadoEm: new Date().toISOString(),
-    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u), operadores: garantirOperadores(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
+    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u), operadores: garantirOperadores(u), carrinho: carrinhoDe(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
     plano: 'ilimitada', planoAte: null,
     sync: { revision, updatedAt: new Date().toISOString(), deviceId: (localStorage.getItem('nvprint3d_device_id') || (() => { const d = uid(); localStorage.setItem('nvprint3d_device_id', d); return d; })()) } };
 }
@@ -3526,7 +3573,7 @@ window.NVDriveContexto = function () {
       window.__nvAplicandoRemoto = true;
       try {
         u.produtos = remoto.produtos; u.vendas = remoto.vendas; u.orcamentos = remoto.orcamentos || []; u.contasPagar = remoto.contasPagar || []; u.movimentacoesEstoque = remoto.movimentacoesEstoque || []; u.fechamentosCaixa = remoto.fechamentosCaixa || []; u.operadores = remoto.operadores || []; garantirOperadores(u); u.nfeImportadas = remoto.nfeImportadas || u.nfeImportadas || []; u.ultimaImportacaoNfe = remoto.ultimaImportacaoNfe || null;
-        if (remoto.ajustes) u.ajustes = remoto.ajustes;
+        if (remoto.ajustes) u.ajustes = { ...u.ajustes, ...remoto.ajustes, canais: remoto.ajustes.canais || u.ajustes.canais || [] };
         if (remoto.usuario && remoto.usuario.googleSub) u.googleSub = remoto.usuario.googleSub;
         u.plano = 'ilimitada'; u.planoAte = null; // plano antigo do Drive é ignorado
         normalizarProprietario();
@@ -3549,10 +3596,17 @@ window.NVDriveConflito = function (remoto) {
   if (confirm('Manter as alterações DESTE aparelho e sobrescrever o Drive?')) return 'aparelho';
   return 'cancelar';
 };
-window.NVDriveStatus = function (r) { atualizarStatusDrive(r); };
+window.NVDriveStatus = function (r) {
+  atualizarStatusDrive(r);
+  if (r && (r.acao === 'enviou' || r.acao === 'nada' || r.acao === 'baixou')) garantirBackupDiario();
+};
 function atualizarStatusDrive(r) {
-  const el = $('statusDrive'); if (!el) return;
   const u = usuarioAtual(); const d = u ? garantirDrive(u) : null;
+  if (d && r && (r.acao === 'enviou' || r.acao === 'nada' || r.acao === 'baixou')) {
+    d.dirty = false; d.lastSyncAt = new Date().toISOString(); d.conectadoAntes = true;
+    try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+  }
+  const el = $('statusDrive'); if (!el) { atualizarStatusSalvamento(r); return; }
   let txt;
   if (!window.NVDrive || !NVDrive.configurado()) txt = 'Drive ainda não configurado (falta o Client ID do Google). Seus dados seguem salvos neste aparelho.';
   else if (r && r.acao === 'erro') txt = 'Erro no Drive: ' + r.erro;
@@ -3565,6 +3619,7 @@ function atualizarStatusDrive(r) {
   const inp = $('driveClientId'); if (inp && document.activeElement !== inp) inp.value = window.NVDrive ? NVDrive.clientId() : '';
   const chk = $('driveAuto'); if (chk && d) chk.checked = !!d.auto;
   renderizarContaLogada(r);
+  atualizarStatusSalvamento(r);
 }
 
 window.NVDriveAvisoConflito = function (vencedor) {
@@ -3603,28 +3658,182 @@ async function recuperarContaDrive() {
     mostrarMsg($('msgLogin'), 'Conta baixada do Drive: ' + u.produtos.length + ' produto(s). Agora entre com sua senha.', 'ok');
   } catch (e) { mostrarMsg($('msgLogin'), e.message, 'erro'); }
 }
+
+/* ---------- status de salvamento + backup diário versionado ----------
+   Salvar != backup: alteração salva na hora e sincroniza em ~8s;
+   backup é a foto do dia no Drive (últimos 30 dias), criada ao
+   abrir/sincronizar se ainda não houver a de hoje. Sem servidor: se o
+   app não abrir num dia, a foto daquele dia nasce na próxima abertura,
+   com a data da abertura. */
+let sincronizandoAgora = false;
+let backupDiarioEmAndamento = false;
+let ultimoBackupDiarioOk = ''; // data local já conferida nesta sessão
+let ultimoErroBackup = '';
+let ultimoAvisoBackup = '';
+let timerBackupMeiaNoite = null;
+let listaBackupsDrive = null; // cache da lista p/ Ajustes > Backup
+
+function horaCurta(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? '' : d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+function atualizarStatusSalvamento(r) {
+  const el = $('statusSalvamento'); if (!el) return;
+  const u = usuarioAtual();
+  if (!u) { el.classList.add('escondido'); return; }
+  el.classList.remove('escondido');
+  const d = garantirDrive(u);
+  let texto, classe = 'salvo';
+  if (sincronizandoAgora) { texto = '⏳ Sincronizando…'; classe = 'sincronizando'; }
+  else if ((r && (r.acao === 'erro' || r.acao === 'pendente-reconectar')) || d.dirty) {
+    texto = '⚠ Aguardando envio — toque para enviar'; classe = 'aguardando';
+  } else if (d.lastSyncAt) { texto = '☁ Salvo no Drive às ' + horaCurta(d.lastSyncAt); }
+  else { texto = '💾 Salvo neste aparelho'; }
+  el.textContent = texto;
+  el.className = 'status-salvamento ' + classe;
+  el.title = texto + ' · Toque para sincronizar agora';
+  const elAjustes = $('statusSalvamentoAjustes');
+  if (elAjustes) elAjustes.textContent = texto +
+    (ultimoErroBackup ? ' · Backup de hoje ainda não foi feito (' + ultimoErroBackup + '); tento de novo na próxima abertura/sincronização.' : '');
+}
+/* Tentativa às 00:00 com o app aberto. Sem servidor: aparelho/app
+   fechado à meia-noite faz o backup na primeira abertura/sincronização
+   depois dela, nomeado pela data do backup — o dia nunca se perde. */
+function msAteMeiaNoite(agora) {
+  agora = agora || new Date();
+  const alvo = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate() + 1, 0, 0, 5);
+  return Math.max(1000, alvo - agora);
+}
+function agendarBackupMeiaNoite() {
+  if (typeof setTimeout !== 'function') return;
+  if (typeof clearTimeout === 'function') clearTimeout(timerBackupMeiaNoite);
+  timerBackupMeiaNoite = setTimeout(async () => {
+    ultimoBackupDiarioOk = '';
+    try { await sincronizarAoAbrir(); } catch (e) {}
+    await garantirBackupDiario();
+    agendarBackupMeiaNoite();
+  }, msAteMeiaNoite());
+  if (timerBackupMeiaNoite && timerBackupMeiaNoite.unref) timerBackupMeiaNoite.unref();
+}
+async function garantirBackupDiario() {
+  const u = usuarioAtual();
+  if (!u || backupDiarioEmAndamento) return null;
+  if (!window.NVDrive || !NVDrive.backupDiario || !NVDrive.conectado()) return null;
+  const hoje = hojeLocalISO();
+  if (ultimoBackupDiarioOk === hoje) return null;
+  backupDiarioEmAndamento = true;
+  try {
+    const r = await NVDrive.backupDiario(u.email, montarDadosBackup('diario'), hoje, {});
+    ultimoBackupDiarioOk = hoje;
+    ultimoErroBackup = '';
+    ultimoAvisoBackup = (r && r.aviso) || '';
+    if (r && r.lista) listaBackupsDrive = r.lista;
+    renderizarBackupsDrive();
+    atualizarStatusSalvamento();
+    return r;
+  } catch (e) {
+    // Falha de backup nunca trava o uso: aviso discreto e nova tentativa
+    // na próxima abertura/sincronização.
+    ultimoErroBackup = e.message || 'erro no Drive';
+    atualizarStatusSalvamento();
+    renderizarBackupsDrive();
+    return null;
+  } finally { backupDiarioEmAndamento = false; }
+}
+function formatarDataHoraBR(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? '—' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+function renderizarBackupsDrive() {
+  const el = $('listaBackupsDrive'); if (!el) return;
+  const u = usuarioAtual();
+  if (!u) { el.innerHTML = '<p class="sub">Entre na conta para ver os backups.</p>'; return; }
+  let html = '';
+  if (ultimoErroBackup)
+    html += '<div class="aviso">Backup automático de hoje ainda não foi feito (' + esc(ultimoErroBackup) +
+      '). Não trava nada: tento de novo na próxima abertura/sincronização.</div>';
+  if (ultimoAvisoBackup) html += '<div class="aviso">' + esc(ultimoAvisoBackup) + '</div>';
+  if (!listaBackupsDrive) {
+    html += '<p class="sub">Toque em “Atualizar lista de backups” para ver as fotos diárias guardadas no Drive desta conta (últimos 30 dias).</p>';
+  } else if (!listaBackupsDrive.length) {
+    html += '<p class="sub">Nenhum backup diário ainda. Ele é criado sozinho ao abrir/sincronizar com o Drive conectado.</p>';
+  } else {
+    html += '<table><thead><tr><th>Backup do dia</th><th>Produtos</th><th>Vendas</th><th></th></tr></thead><tbody>' +
+      listaBackupsDrive.map((b, i) => '<tr><td>' + (i === 0 ? '<span class="badge ativo">⭐ Último backup</span><br>' : '') +
+        esc(formatarDataBR(b.data)) + (b.destino === 'oculta' ? ' <span class="meta">(pasta oculta — reserva)</span>' : ' <span class="meta">(pasta NVPrint3D Backup)</span>') +
+        (b.criadoEm ? '<br><span class="meta">criado ' + esc(formatarDataHoraBR(b.criadoEm)) + '</span>' : '') +
+        '</td><td>' + (b.produtos == null ? '—' : b.produtos) + '</td><td>' + (b.vendas == null ? '—' : b.vendas) +
+        '</td><td><button class="btn sec peq" data-restaurar-backup="' + esc(b.id) + '">Restaurar</button></td></tr>').join('') +
+      '</tbody></table>';
+  }
+  el.innerHTML = html;
+  el.querySelectorAll('[data-restaurar-backup]').forEach(btn => {
+    btn.onclick = () => restaurarBackupDrive(btn.dataset.restaurarBackup);
+  });
+}
+async function atualizarListaBackupsDrive(interativo) {
+  const u = usuarioAtual(); if (!u) return;
+  if (!window.NVDrive || !NVDrive.listarBackups)
+    return mostrarMsg($('msgBackup'), 'Drive não disponível neste aparelho.', 'erro');
+  try {
+    mostrarMsg($('msgBackup'), 'Buscando backups no Drive…', 'aviso');
+    listaBackupsDrive = await NVDrive.listarBackups(u.email, { interativo: !!interativo });
+    renderizarBackupsDrive();
+    mostrarMsg($('msgBackup'), listaBackupsDrive.length + ' backup(s) diário(s) no Drive (últimos 30 dias).', 'ok');
+  } catch (e) {
+    mostrarMsg($('msgBackup'), 'Não consegui listar os backups: ' + e.message, 'erro');
+  }
+}
+async function restaurarBackupDrive(id) {
+  const u = usuarioAtual(); if (!u) return;
+  const b = (listaBackupsDrive || []).find(x => x.id === id);
+  const rotulo = b ? formatarDataBR(b.data) : 'selecionado';
+  if (!confirm('Restaurar o backup de ' + rotulo + '?\n\nOs dados atuais serão substituídos pelos daquele dia. ' +
+    'Antes, guardo uma foto de segurança do estado atual no Drive.')) return;
+  try {
+    mostrarMsg($('msgBackup'), 'Guardando foto de segurança do estado atual…', 'aviso');
+    await NVDrive.criarBackupSeguranca(u.email, montarDadosBackup('antes-restaurar'), { interativo: true });
+    mostrarMsg($('msgBackup'), 'Baixando backup de ' + rotulo + '…', 'aviso');
+    const dados = await NVDrive.baixarBackup(id, { interativo: true });
+    aplicarDadosBackup(dados);
+    mostrarMsg($('msgBackup'), '✅ Backup de ' + rotulo + ' restaurado: ' + u.produtos.length +
+      ' produto(s) e ' + u.vendas.length + ' venda(s). Sincronizando com o Drive…', 'ok');
+    await acaoDrive({ interativo: true, forcarEnvio: true });
+  } catch (e) {
+    mostrarMsg($('msgBackup'), 'Não restaurei nada: ' + e.message, 'erro');
+  }
+}
+
 let sincronizandoAuto = false;
 async function sincronizarAoAbrir() {
   const u = usuarioAtual(); if (!u || sincronizandoAuto) return;
   const d = garantirDrive(u);
   if (!d.auto || !d.conectadoAntes || !window.NVDrive || !NVDrive.configurado()) return;
-  sincronizandoAuto = true;
-  try { const r = await NVDrive.sincronizar({ interativo: false }); atualizarStatusDrive(r); }
-  catch (e) { atualizarStatusDrive({ acao: 'pendente-reconectar' }); }
-  finally { sincronizandoAuto = false; }
+  sincronizandoAuto = true; sincronizandoAgora = true; atualizarStatusSalvamento();
+  try {
+    const r = await NVDrive.sincronizar({ interativo: false });
+    sincronizandoAgora = false;
+    atualizarStatusDrive(r);
+    if (r.acao !== 'ocupado') await garantirBackupDiario();
+  } catch (e) { sincronizandoAgora = false; atualizarStatusDrive({ acao: 'pendente-reconectar' }); }
+  finally { sincronizandoAuto = false; sincronizandoAgora = false; atualizarStatusSalvamento(); }
 }
 if (document.addEventListener) document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizarAoAbrir(); });
 if (window.addEventListener) window.addEventListener('focus', sincronizarAoAbrir);
 
 async function acaoDrive(opcoes, msgOk) {
+  sincronizandoAgora = true; atualizarStatusSalvamento();
   try {
     mostrarMsg($('msgServidor'), 'Sincronizando com o Google Drive…', 'aviso');
     const r = await NVDrive.sincronizar(opcoes);
+    sincronizandoAgora = false;
     atualizarStatusDrive(r);
+    if (r.acao !== 'ocupado') await garantirBackupDiario();
     mostrarMsg($('msgServidor'), r.acao === 'baixou' ? 'Dados baixados do seu Google Drive.' :
       r.acao === 'enviou' ? 'Dados enviados ao seu Google Drive.' :
       r.acao === 'conflito-cancelado' ? 'Conflito: nada foi sobrescrito.' : (msgOk || 'Drive já estava atualizado.'), 'ok');
-  } catch (e) { atualizarStatusDrive({ acao: 'erro', erro: e.message }); mostrarMsg($('msgServidor'), e.message, 'erro'); }
+  } catch (e) { sincronizandoAgora = false; atualizarStatusDrive({ acao: 'erro', erro: e.message }); mostrarMsg($('msgServidor'), e.message, 'erro'); }
+  finally { sincronizandoAgora = false; atualizarStatusSalvamento(); }
 }
 
 /* ---------- inicialização / eventos ---------- */
@@ -3692,6 +3901,23 @@ function ligarEventos() {
   const bCsvP = $('btnCsvProdutos'); if (bCsvP) bCsvP.onclick = () => { const u = usuarioAtual(); if (u) baixarTexto('produtos-nvprint3d.csv', gerarCsvProdutos(u)); };
   const bCsvV = $('btnCsvVendas'); if (bCsvV) bCsvV.onclick = () => { const u = usuarioAtual(); if (u) baixarTexto('vendas-nvprint3d.csv', gerarCsvVendas(u)); };
   $('btnSalvarAjustes').onclick = salvarAjustes; const b3=$('btnSalvarPrecos3d'); if(b3) b3.onclick = salvarAjustes;
+  const stTopo = $('statusSalvamento');
+  if (stTopo) stTopo.onclick = () => { if (usuarioAtual()) acaoDrive({ interativo: true }); };
+  const bListaBkp = $('btnListarBackupsDrive');
+  if (bListaBkp) bListaBkp.onclick = () => atualizarListaBackupsDrive(true);
+  const bAtivarBkp = $('btnAtivarPastaBackup');
+  if (bAtivarBkp) bAtivarBkp.onclick = async () => {
+    try {
+      mostrarMsg($('msgBackup'), 'Abrindo o Google para autorizar a pasta visível de backup…', 'aviso');
+      const r = await NVDrive.ativarPastaBackup();
+      ultimoBackupDiarioOk = ''; ultimoAvisoBackup = '';
+      await garantirBackupDiario();
+      await atualizarListaBackupsDrive(false);
+      mostrarMsg($('msgBackup'), '✅ Pasta "' + r.pasta + '" ativa no seu Drive. O backup de hoje já foi guardado lá.', 'ok');
+    } catch (e) {
+      mostrarMsg($('msgBackup'), 'Sem a permissão da pasta visível, o backup continua na pasta oculta do app como reserva. (' + e.message + ')', 'aviso');
+    }
+  };
   $('btnExportarBackup').onclick = exportarBackup;
   $('btnImportarBackup').onclick = () => $('inputBackup').click();
   $('inputBackup').onchange = e => { if (e.target.files[0]) importarBackup(e.target.files[0]); };

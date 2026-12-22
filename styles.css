@@ -123,3 +123,9 @@ footer { text-align: center; color: var(--cinza); font-size: 12px; padding: 20px
 
 .badge.a-confirmar { background: #ffedd5; color: #9a3412; border: 1px dashed #ea580c; }
 .badge.ignorada { background: #e5e7eb; color: #6b7280; text-decoration: line-through; }
+
+/* status de salvamento no topo */
+header.topo button.status-salvamento { background: #ffffff14; border: 1px solid #fff3; color: #fff; border-radius: 999px; padding: 6px 10px; cursor: pointer; font-size: 12px; font-weight: 700; white-space: nowrap; }
+header.topo button.status-salvamento.aguardando { background: #fef9c3; color: #854d0e; border-color: #facc15; }
+header.topo button.status-salvamento.sincronizando { opacity: .75; }
+.meta { color: var(--cinza); font-size: 12px; }

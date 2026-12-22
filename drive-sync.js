@@ -1,17 +1,22 @@
-/* NVPrint3d Comercial — sincronização Google Drive (appDataFolder)
-   Escopo mínimo drive.appdata: só a pasta oculta deste app no Drive do
-   próprio cliente. Token fica só na memória da aba (nunca salvo).
-   Sem Client ID configurado, o recurso fica desligado e o app segue local. */
+/* NVPrint3d Comercial — sincronização Google Drive.
+   Dados principais na pasta oculta do app (drive.appdata). Backup diário
+   vai para a pasta VISÍVEL "NVPrint3D Backup" no Drive da conta, o que
+   pede o escopo drive.file (só arquivos criados/abertos por este app)
+   num consentimento único; se a pessoa recusar, o backup cai para a
+   pasta oculta como reserva. Token fica só na memória da aba. */
 'use strict';
 (function (global) {
   const ESCOPO = 'https://www.googleapis.com/auth/drive.appdata';
   /* Login Google: mesmo consentimento pede identidade + Drive, então a
      pessoa entra sem criar senha e já sai com a sincronização conectada. */
   const ESCOPO_LOGIN = 'openid email profile ' + ESCOPO;
+  const ESCOPO_FILE = 'https://www.googleapis.com/auth/drive.file';
+  const ESCOPO_BACKUP = ESCOPO + ' ' + ESCOPO_FILE;
+  const PASTA_BACKUP = 'NVPrint3D Backup';
   const CHAVE_CLIENT_ID = 'nvprint3d_drive_client_id';
   // Marco: cole aqui o Client ID público (ou no campo em Ajustes > Drive).
   const CLIENT_ID_PADRAO = '82790286133-5rfd1lsf8k5n25sig7djf8hin1mignar.apps.googleusercontent.com';
-  let token = null, tokenExpiraEm = 0, clienteToken = null, escopoClienteToken = '', sincronizando = false, timerAuto = null, pendente = null, carregandoGIS = null;
+  let token = null, tokenExpiraEm = 0, clienteToken = null, escopoClienteToken = '', escopoConcedido = '', sincronizando = false, timerAuto = null, pendente = null, carregandoGIS = null;
 
   function clientId() {
     try { return (localStorage.getItem(CHAVE_CLIENT_ID) || CLIENT_ID_PADRAO || '').trim(); }
@@ -22,7 +27,7 @@
     if (v && !/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/i.test(v))
       throw new Error('Client ID inválido. Ele termina com .apps.googleusercontent.com');
     try { v ? localStorage.setItem(CHAVE_CLIENT_ID, v) : localStorage.removeItem(CHAVE_CLIENT_ID); } catch (e) {}
-    clienteToken = null; escopoClienteToken = ''; token = null;
+    clienteToken = null; escopoClienteToken = ''; escopoConcedido = ''; token = null;
     return v;
   }
   function configurado() { return !!clientId(); }
@@ -57,7 +62,7 @@
     const escopo = opcoes.escopo || ESCOPO;
     if (!configurado()) throw new Error('Drive ainda não configurado pelo dono (falta o Client ID do Google).');
     // token do login já inclui o Drive: reaproveita sem novo popup
-    if (conectado() && escopo.split(' ').every(e => escopoClienteToken.split(' ').includes(e))) return token;
+    if (conectado() && escopo.split(' ').every(e => (escopoConcedido || escopoClienteToken).split(' ').includes(e))) return token;
     await carregarGIS();
     return new Promise((ok, falha) => {
       // callback do cliente é fixo: quem resolve é sempre o pedido atual
@@ -70,6 +75,7 @@
             const p = pendente; pendente = null; if (!p) return;
             if (r.error) return p.falha(new Error('Google recusou a conexão: ' + r.error));
             token = r.access_token; tokenExpiraEm = Date.now() + (r.expires_in || 3600) * 1000;
+            escopoConcedido = r.scope || escopoClienteToken;
             p.ok(token);
           },
           error_callback: e => {
@@ -101,7 +107,21 @@
   }
   function desconectar() {
     if (token && global.google && google.accounts) google.accounts.oauth2.revoke(token, () => {});
-    token = null; tokenExpiraEm = 0;
+    token = null; tokenExpiraEm = 0; escopoConcedido = '';
+  }
+  function temEscopoBackup() {
+    return conectado() && (escopoConcedido || '').split(' ').includes(ESCOPO_FILE);
+  }
+  /* Pede drive.file (consentimento único do Google). Se a pessoa recusar
+     essa parte, lança erro com codigo='escopo-recusado' p/ cair na reserva. */
+  async function conectarBackup(interativo) {
+    await conectar(!!interativo, { escopo: ESCOPO_BACKUP, prompt: interativo ? 'consent' : '' });
+    if (!temEscopoBackup()) {
+      const e = new Error('permissão da pasta visível não concedida');
+      e.codigo = 'escopo-recusado';
+      throw e;
+    }
+    return token;
   }
   async function api(url, opcoes) {
     const r = await fetch(url, Object.assign({}, opcoes, {
@@ -110,15 +130,52 @@
     if (r.status === 401) { token = null; throw new Error('Sessão do Google expirou. Toque em Conectar Drive de novo.'); }
     if (!r.ok) {
       let detalhe = '';
-      try { const j = await r.json(); if (j && j.error && j.error.message) detalhe = ': ' + String(j.error.message).replace(/\.$/, ''); } catch (e) {}
-      throw new Error('Drive respondeu ' + r.status + detalhe + '. Tente de novo.');
+      try { const j = await r.json(); detalhe = (j.error && (j.error.message || j.error.status)) || ''; } catch (e) {}
+      throw new Error('Drive respondeu ' + r.status + (detalhe ? ' (' + detalhe + ')' : '') + '. Tente de novo.');
     }
     return r;
   }
-  async function nomeArquivo(email) {
+  async function prefixoArquivo(email) {
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(email).toLowerCase()));
     const h = [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 24);
-    return 'nvprint3d-comercial-' + h + '.json';
+    return 'nvprint3d-comercial-' + h;
+  }
+  async function nomeArquivo(email) { return (await prefixoArquivo(email)) + '.json'; }
+  /* Backup diário versionado: arquivo separado do principal, um por dia
+     (foto do dia). Nome: <prefixo>-backup-AAAA-MM-DD.json */
+  async function nomeBackup(email, dataISO) {
+    return (await prefixoArquivo(email)) + '-backup-' + dataISO + '.json';
+  }
+  function dataDoNomeBackup(nome) {
+    const m = /(?:-backup-|backup-nvprint3d-)(\d{4}-\d{2}-\d{2})(?:_\d{2}-\d{2}(?:-\d{2})?)?\.json$/.exec(String(nome || ''));
+    return m ? m[1] : null;
+  }
+  /* Nome com data e hora: backup-nvprint3d-2026-12-22_00-00.json.
+     Backup NUNCA sobrescreve arquivo: se o nome já existir, acrescenta
+     segundos (e sufixo numérico se precisar) até ficar único. */
+  function nomeBackupVisivel(dataISO, hora) {
+    return 'backup-nvprint3d-' + dataISO + '_' + (hora || '00-00') + '.json';
+  }
+  function nomeUnicoBackup(nomeBase, nomesExistentes) {
+    const existentes = new Set(nomesExistentes || []);
+    if (!existentes.has(nomeBase)) return nomeBase;
+    const semExt = nomeBase.replace(/\.json$/, '');
+    const seg = String(new Date().getSeconds()).padStart(2, '0');
+    let candidato = semExt + '-' + seg + '.json';
+    let n = 2;
+    while (existentes.has(candidato)) candidato = semExt + '-' + seg + '-' + (n++) + '.json';
+    return candidato;
+  }
+  function horaLocalHHMM(d) {
+    d = d || new Date();
+    return String(d.getHours()).padStart(2, '0') + '-' + String(d.getMinutes()).padStart(2, '0');
+  }
+  /* Retenção: mantém os últimos 30 dias (hoje + 29 anteriores). */
+  function backupsParaApagar(lista, hojeISO) {
+    const limite = new Date(hojeISO + 'T12:00:00Z');
+    limite.setUTCDate(limite.getUTCDate() - 29);
+    const corte = limite.toISOString().slice(0, 10);
+    return (lista || []).filter(b => { const d = b.data || dataDoNomeBackup(b.name); return d && d < corte; });
   }
   async function acharArquivo(nome) {
     const q = encodeURIComponent("name='" + nome + "' and trashed=false");
@@ -130,21 +187,176 @@
     const r = await api('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media');
     return r.json();
   }
-  async function enviarArquivo(nome, idExistente, dados) {
+  async function enviarArquivo(nome, idExistente, dados, appProperties, parents) {
     const corpo = JSON.stringify(dados);
-    if (idExistente) {
+    if (idExistente && !appProperties) {
       await api('https://www.googleapis.com/upload/drive/v3/files/' + idExistente + '?uploadType=media',
         { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: corpo });
       return idExistente;
     }
     const limite = 'nvprint3d' + Date.now();
-    const meta = { name: nome, parents: ['appDataFolder'], mimeType: 'application/json' };
+    const meta = idExistente
+      ? { name: nome, mimeType: 'application/json', appProperties: appProperties || {} }
+      : { name: nome, parents: parents || ['appDataFolder'], mimeType: 'application/json', appProperties: appProperties || {} };
     const multipart = '--' + limite + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
       JSON.stringify(meta) + '\r\n--' + limite + '\r\nContent-Type: application/json\r\n\r\n' +
       corpo + '\r\n--' + limite + '--';
-    const r = await api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',
-      { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + limite }, body: multipart });
+    const url = idExistente
+      ? 'https://www.googleapis.com/upload/drive/v3/files/' + idExistente + '?uploadType=multipart&fields=id'
+      : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
+    const r = await api(url,
+      { method: idExistente ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + limite }, body: multipart });
     return (await r.json()).id;
+  }
+  function mapearBackup(f, destino) {
+    return { id: f.id, name: f.name, data: dataDoNomeBackup(f.name), destino,
+      modifiedTime: f.modifiedTime || null, size: f.size || null,
+      produtos: f.appProperties && f.appProperties.produtos != null ? +f.appProperties.produtos : null,
+      vendas: f.appProperties && f.appProperties.vendas != null ? +f.appProperties.vendas : null,
+      criadoEm: (f.appProperties && f.appProperties.criadoEm) || f.modifiedTime || null };
+  }
+  const ordenarBackups = lista => lista.sort((a, b) =>
+    String(b.criadoEm || b.modifiedTime || b.data).localeCompare(String(a.criadoEm || a.modifiedTime || a.data)) ||
+    b.data.localeCompare(a.data));
+  async function listarArquivosPorPrefixo(prefixo) {
+    const q = encodeURIComponent("name contains '" + prefixo + "-backup-' and trashed=false");
+    const r = await api('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=' + q +
+      '&fields=files(id,name,modifiedTime,size,appProperties)&orderBy=modifiedTime desc&pageSize=100');
+    const j = await r.json();
+    return ordenarBackups((j.files || []).filter(f => dataDoNomeBackup(f.name)).map(f => mapearBackup(f, 'oculta')));
+  }
+  async function apagarArquivo(id) {
+    await api('https://www.googleapis.com/drive/v3/files/' + id, { method: 'DELETE' });
+  }
+  /* Pasta VISÍVEL "NVPrint3D Backup" no Drive da conta (drive.file só
+     enxerga o que este app criou, então a pasta é criada uma vez e
+     reaproveitada em todos os aparelhos da mesma conta). */
+  async function acharOuCriarPastaBackup() {
+    const q = encodeURIComponent("name='" + PASTA_BACKUP +
+      "' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+    const r = await api('https://www.googleapis.com/drive/v3/files?q=' + q +
+      '&fields=files(id,name,modifiedTime)&orderBy=createdTime&pageSize=10');
+    const j = await r.json();
+    if (j.files && j.files.length) return j.files[0].id;
+    const rc = await api('https://www.googleapis.com/drive/v3/files?fields=id', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: PASTA_BACKUP, mimeType: 'application/vnd.google-apps.folder' })
+    });
+    return (await rc.json()).id;
+  }
+  async function listarBackupsVisiveis(pastaId) {
+    const q = encodeURIComponent("'" + pastaId + "' in parents and name contains 'backup-nvprint3d-' and trashed=false");
+    const r = await api('https://www.googleapis.com/drive/v3/files?q=' + q +
+      '&fields=files(id,name,modifiedTime,size,appProperties)&orderBy=modifiedTime desc&pageSize=100');
+    const j = await r.json();
+    return ordenarBackups((j.files || []).filter(f => dataDoNomeBackup(f.name)).map(f => mapearBackup(f, 'pasta')));
+  }
+  async function listarBackups(email, opcoes) {
+    opcoes = opcoes || {};
+    // Pasta visível primeiro; sem permissão dela, mostra a reserva oculta.
+    try {
+      await conectarBackup(!!opcoes.interativo);
+      const pastaId = await acharOuCriarPastaBackup();
+      return await listarBackupsVisiveis(pastaId);
+    } catch (e) {
+      await conectar(!!opcoes.interativo);
+      return listarArquivosPorPrefixo(await prefixoArquivo(email));
+    }
+  }
+  /* Núcleo da foto do dia num destino: não duplica no dia entre
+     aparelhos, corrida mantém a mais recente, retenção 30 dias. */
+  async function backupDiarioEm(lista, hojeISO, criar) {
+    const doDia = lista.filter(b => b.data === hojeISO);
+    let resultado;
+    if (doDia.length) {
+      const manter = doDia[0];
+      for (const extra of doDia.slice(1)) { try { await apagarArquivo(extra.id); } catch (e) {} }
+      resultado = { acao: 'ja-existe', backup: manter };
+    } else {
+      resultado = { acao: 'criado', backup: await criar(lista) };
+      lista = [resultado.backup].concat(lista);
+    }
+    const velhos = backupsParaApagar(lista, hojeISO);
+    let apagados = 0;
+    for (const v of velhos) { try { await apagarArquivo(v.id); apagados++; } catch (e) {} }
+    resultado.apagados = apagados;
+    resultado.lista = lista.filter(b => !velhos.includes(b) &&
+      !(b.data === hojeISO && resultado.backup && b.id !== resultado.backup.id));
+    return resultado;
+  }
+  function metaBackup(dados) {
+    return { produtos: String((dados.produtos || []).length),
+      vendas: String((dados.vendas || []).length),
+      criadoEm: (dados.backup && dados.backup.criadoEm) || new Date().toISOString() };
+  }
+  /* Foto do dia na pasta visível "NVPrint3D Backup"
+     (backup-nvprint3d-AAAA-MM-DD.json). Sem a permissão drive.file
+     (recusada ou ainda não ativada), cai para a pasta oculta como
+     reserva e avisa em resultado.aviso/destino. */
+  async function backupDiario(email, dados, hojeISO, opcoes) {
+    opcoes = opcoes || {};
+    const meta = metaBackup(dados);
+    try {
+      await conectarBackup(!!opcoes.interativo);
+      const pastaId = await acharOuCriarPastaBackup();
+      const lista = await listarBackupsVisiveis(pastaId);
+      const r = await backupDiarioEm(lista, hojeISO, async listaAtual => {
+        const nome = nomeUnicoBackup(nomeBackupVisivel(hojeISO, horaLocalHHMM()),
+          listaAtual.map(b => b.name));
+        const id = await enviarArquivo(nome, null, dados, meta, [pastaId]);
+        return { id, name: nome, data: hojeISO, destino: 'pasta',
+          produtos: +meta.produtos, vendas: +meta.vendas, criadoEm: meta.criadoEm };
+      });
+      r.destino = 'pasta'; r.pasta = PASTA_BACKUP;
+      return r;
+    } catch (e) {
+      await conectar(!!opcoes.interativo);
+      const prefixo = await prefixoArquivo(email);
+      const lista = await listarArquivosPorPrefixo(prefixo);
+      const r = await backupDiarioEm(lista, hojeISO, async listaAtual => {
+        const nome = nomeUnicoBackup(prefixo + '-backup-' + hojeISO + '_' + horaLocalHHMM() + '.json',
+          listaAtual.map(b => b.name));
+        const id = await enviarArquivo(nome, null, dados, meta);
+        return { id, name: nome, data: hojeISO, destino: 'oculta',
+          produtos: +meta.produtos, vendas: +meta.vendas, criadoEm: meta.criadoEm };
+      });
+      r.destino = 'oculta';
+      r.aviso = 'Backup guardado na pasta oculta do app (reserva). Para ver a pasta "' +
+        PASTA_BACKUP + '" no seu Drive, ative em Ajustes > Backup.';
+      return r;
+    }
+  }
+  /* Foto de segurança do estado atual, fora da rotação diária, criada
+     antes de restaurar um snapshot (pasta visível se der, senão oculta). */
+  async function criarBackupSeguranca(email, dados, opcoes) {
+    opcoes = opcoes || {};
+    const meta = metaBackup(dados);
+    const carimbo = new Date().toISOString().replace(/[:.]/g, '-');
+    try {
+      await conectarBackup(!!opcoes.interativo);
+      const pastaId = await acharOuCriarPastaBackup();
+      const nome = 'backup-nvprint3d-antes-restaurar-' + carimbo + '.json';
+      const id = await enviarArquivo(nome, null, dados, meta, [pastaId]);
+      return { id, name: nome, destino: 'pasta', criadoEm: meta.criadoEm };
+    } catch (e) {
+      await conectar(!!opcoes.interativo);
+      const nome = (await prefixoArquivo(email)) + '-antes-restaurar-' + carimbo + '.json';
+      const id = await enviarArquivo(nome, null, dados, meta);
+      return { id, name: nome, destino: 'oculta', criadoEm: meta.criadoEm };
+    }
+  }
+  async function baixarBackup(id, opcoes) {
+    opcoes = opcoes || {};
+    // arquivo pode estar na pasta visível ou na oculta: token com os dois
+    try { await conectarBackup(!!opcoes.interativo); }
+    catch (e) { await conectar(!!opcoes.interativo); }
+    return baixarArquivo(id);
+  }
+  /* Ativar a pasta visível: consentimento único do Google (drive.file). */
+  async function ativarPastaBackup() {
+    await conectarBackup(true);
+    const pastaId = await acharOuCriarPastaBackup();
+    return { pasta: PASTA_BACKUP, pastaId };
   }
 
   /* sincroniza o usuário atual usando os ganchos do app.js */
@@ -205,7 +417,7 @@
     }, 8000);
   }
 
-  const apiPublica = { ESCOPO, ESCOPO_LOGIN, clientId, definirClientId, configurado, conectado, conectar, entrarComGoogle, desconectar, sincronizar, agendarAuto, decidir, nomeArquivo, baixarPorEmail };
+  const apiPublica = { ESCOPO, ESCOPO_LOGIN, clientId, definirClientId, configurado, conectado, conectar, entrarComGoogle, desconectar, sincronizar, agendarAuto, decidir, nomeArquivo, nomeBackup, dataDoNomeBackup, backupsParaApagar, listarBackups, backupDiario, criarBackupSeguranca, baixarBackup, ativarPastaBackup, temEscopoBackup, nomeBackupVisivel, nomeUnicoBackup, horaLocalHHMM, PASTA_BACKUP, ESCOPO_BACKUP, baixarPorEmail };
   global.NVDrive = apiPublica;
   if (typeof module !== 'undefined' && module.exports) module.exports = apiPublica;
 })(typeof window !== 'undefined' ? window : globalThis);
