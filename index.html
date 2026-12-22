@@ -75,6 +75,8 @@
     <nav class="abas" id="abas">
       <button data-aba="catalogo" class="ativa">Catálogo</button>
       <button data-aba="vendas">🛒 Vendas <span id="badgeCarrinho"></span></button>
+      <button data-aba="orcamentos">Orçamentos</button>
+      <button data-aba="contas">Contas a pagar</button>
       <button data-aba="precificacao">Cálculos 3D</button>
       <button data-aba="relatorio">Relatório</button>
       <button data-aba="planos">Planos</button>
@@ -146,6 +148,62 @@
           <button class="btn sec" id="btnVoltarCatalogoCarrinho">Continuar no catálogo</button>
         </div>
         <div id="msgFinalizarVenda"></div>
+      </div>
+    </div>
+
+    <!-- ORÇAMENTOS -->
+    <div id="aba-orcamentos" class="painel escondido">
+      <h2>Orçamentos</h2>
+      <p class="sub">Monte o orçamento com produtos do catálogo (preço editável), envie por WhatsApp ou imprima. Quando o cliente aprovar, converta em venda: o estoque baixa pelo mesmo fluxo da aba Vendas.</p>
+      <div class="card">
+        <h2>Novo orçamento</h2>
+        <div class="linha" style="flex-wrap:wrap;gap:6px">
+          <select id="orcProduto" style="flex:1;min-width:180px"><option value="">Selecione um produto…</option></select>
+          <input id="orcQtd" type="number" min="1" step="1" value="1" style="width:80px" title="Quantidade">
+          <input id="orcPreco" type="number" min="0" step="0.01" placeholder="Preço unit. (R$)" style="width:140px" title="Preço unitário (editável)">
+          <button class="btn" id="btnOrcAdicionarItem">Adicionar item</button>
+        </div>
+        <div id="listaItensOrcamento" style="margin-top:10px"></div>
+        <div class="grid2">
+          <div><label for="orcClienteNome">Cliente (opcional)</label><input id="orcClienteNome" placeholder="Ex.: Maria Silva" autocomplete="off"></div>
+          <div><label for="orcClienteTelefone">Telefone / WhatsApp (opcional)</label><input id="orcClienteTelefone" placeholder="(62) 99999-9999" inputmode="tel" autocomplete="off"></div>
+          <div><label for="orcDesconto">Desconto (R$, opcional)</label><input id="orcDesconto" type="number" min="0" step="0.01" placeholder="0,00"></div>
+          <div><label for="orcValidade">Validade (dias)</label><input id="orcValidade" type="number" min="0" step="1" value="7"></div>
+        </div>
+        <label for="orcObservacao">Observação (opcional)</label>
+        <textarea id="orcObservacao" rows="2" placeholder="Ex.: entrega em 3 dias, 50% de entrada"></textarea>
+        <div id="resumoOrcamento" style="margin-top:10px"></div>
+        <div class="linha">
+          <button class="btn" id="btnSalvarOrcamento">Salvar orçamento</button>
+          <button class="btn sec" id="btnLimparOrcamento">Limpar</button>
+        </div>
+        <div id="msgOrcamento"></div>
+      </div>
+      <div class="card">
+        <h2>Orçamentos salvos</h2>
+        <div id="listaOrcamentos"></div>
+      </div>
+    </div>
+
+    <!-- CONTAS A PAGAR -->
+    <div id="aba-contas" class="painel escondido">
+      <h2>Contas a pagar</h2>
+      <p class="sub">Contas de fornecedor e outras despesas: cadastre o vencimento e marque como pago. Conta pendente vencida fica destacada em vermelho.</p>
+      <div class="card">
+        <h2>Nova conta</h2>
+        <div class="grid2">
+          <div><label for="contaFornecedor">Fornecedor / conta</label><input id="contaFornecedor" placeholder="Ex.: Reval, energia, aluguel"></div>
+          <div><label for="contaValor">Valor (R$)</label><input id="contaValor" type="number" min="0" step="0.01" placeholder="0,00"></div>
+          <div><label for="contaVencimento">Vencimento</label><input id="contaVencimento" type="date"></div>
+          <div><label for="contaDescricao">Descrição (opcional)</label><input id="contaDescricao" placeholder="Ex.: boleto da nota 123"></div>
+        </div>
+        <button class="btn" id="btnAdicionarConta">Adicionar conta</button>
+        <div id="msgConta"></div>
+      </div>
+      <div class="card">
+        <h2>Contas cadastradas</h2>
+        <div id="resumoContas"></div>
+        <div id="listaContas" style="margin-top:10px"></div>
       </div>
     </div>
 
@@ -424,6 +482,7 @@
     </div>
   </section>
 </main>
+<div id="areaImpressao" aria-hidden="true"></div>
 <footer>NVPrint3d Comercial — versão independente (PWA). Seus dados ficam no seu aparelho e, se conectar, no seu Google Drive. <a href="manual.html">Manual de uso</a> · <a href="sobre.html">Sobre</a> · <a href="privacidade.html">Privacidade</a> · <a href="termos.html">Termos de uso</a></footer>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="drive-sync.js"></script>

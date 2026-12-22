@@ -57,7 +57,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
     ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'gratis', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
     servidor: 'local', drive: { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false },
     ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, margemRevenda: 100, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
-    produtos: [], vendas: [], carrinho: [], nfeImportadas: [], ultimaImportacaoNfe: null
+    produtos: [], vendas: [], carrinho: [], orcamentos: [], contasPagar: [], nfeImportadas: [], ultimaImportacaoNfe: null
   };
 }
 function novoProduto(d) {
@@ -150,7 +150,7 @@ async function entrarComGoogle() {
       u.plano = (dados && dados.plano) || 'gratis'; u.planoAte = (dados && dados.planoAte) || null;
       u.termosAceitosEm = (dados && dados.usuario && dados.usuario.termosAceitosEm) || new Date().toISOString();
       if (dados) {
-        u.produtos = dados.produtos || []; u.vendas = dados.vendas || [];
+        u.produtos = dados.produtos || []; u.vendas = dados.vendas || []; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || [];
         if (dados.ajustes) u.ajustes = dados.ajustes;
         const d = garantirDrive(u);
         d.baseRevision = r.revision; d.fileId = r.fileId; d.dirty = false; d.lastSyncAt = new Date().toISOString();
@@ -209,6 +209,8 @@ function mostrarAba(nome) {
   if (nome === 'precificacao' || nome === 'ajustes') { carregarAjustesNaTela(); atualizarCardImagensAjustes(); }
   if (nome === 'planos') renderizarPlanos();
   if (nome === 'clientes') renderizarClientes();
+  if (nome === 'orcamentos') renderizarOrcamentos();
+  if (nome === 'contas') renderizarContas();
   if (nome === 'nfe') { const u = usuarioAtual(); const el = $('resultadoNfe'); if (u && el) { el.innerHTML = botoesNfeHTML(u); ligarBotoesNfe(el); } }
 }
 
@@ -395,6 +397,7 @@ function renderizarCatalogo() {
       <div class="linha" style="flex-wrap:wrap;gap:6px;align-items:center">
         <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="selecionarTodosProdutos"> Selecionar tudo (da lista filtrada)</label>
         <button class="btn peq perigo" id="btnExcluirSelecionados">Excluir marcados (<span id="qtdSelecionados">${produtosSelecionados.size}</span>)</button>
+        <button class="btn sec peq" id="btnEtiquetasSelecionados">🏷 Imprimir etiquetas dos marcados</button>
       </div>
       <div class="linha" style="flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px">
         <strong>Preço dos marcados:</strong>
@@ -411,6 +414,11 @@ function renderizarCatalogo() {
     const btnRepor = $('btnFiltroRepor'); if (btnRepor) btnRepor.onclick = () => { filtroReporCatalogo = !filtroReporCatalogo; renderizarCatalogo(); };
     const selCat = $('filtroCategoria'); if (selCat) selCat.onchange = () => { filtroCategoriaCatalogo = selCat.value; renderizarCatalogo(); };
     const btnExc = $('btnExcluirSelecionados'); if (btnExc) btnExc.onclick = excluirSelecionados;
+    const btnEtq = $('btnEtiquetasSelecionados'); if (btnEtq) btnEtq.onclick = () => {
+      const marcados = u.produtos.filter(p => produtosSelecionados.has(p.id));
+      if (!marcados.length) return alert('Marque os produtos nas caixinhas para imprimir as etiquetas (ou use o botão Etiqueta em cada produto).');
+      imprimirEtiquetas(marcados, 1);
+    };
     const inpPct = $('precoMarcadosPct'); if (inpPct) inpPct.oninput = () => { precoMarcadosPct = inpPct.value; };
     const selModo = $('precoMarcadosModo'); if (selModo) selModo.onchange = () => { precoMarcadosModo = selModo.value; };
     const btnPreco = $('btnPrecoSelecionados'); if (btnPreco) btnPreco.onclick = aplicarPrecoSelecionados;
@@ -444,6 +452,7 @@ function renderizarCatalogo() {
       <div class="linha">
         <button class="btn peq" data-vender="${p.id}">🛒 Vender</button>
         <button class="btn sec peq" data-editar="${p.id}">Editar</button>
+        <button class="btn sec peq" data-etiqueta="${p.id}">🏷 Etiqueta</button>
         ${produtoTemFotoAutomatica(p) ? `<button class="btn sec peq" data-remover-foto-auto="${p.id}">Remover foto da internet</button>` : ''}
         <button class="btn peq perigo" data-excluir="${p.id}">Excluir</button>
       </div>
@@ -456,6 +465,12 @@ function renderizarCatalogo() {
   el.querySelectorAll('[data-vender]').forEach(b => b.onclick = () => venderRapido(b.dataset.vender));
   el.querySelectorAll('[data-remover-foto-auto]').forEach(b => b.onclick = () => removerFotoAutomaticaProduto(b.dataset.removerFotoAuto));
   el.querySelectorAll('[data-editar]').forEach(b => b.onclick = () => abrirFormProduto(b.dataset.editar));
+  el.querySelectorAll('[data-etiqueta]').forEach(b => b.onclick = () => {
+    const p = u.produtos.find(x => x.id === b.dataset.etiqueta); if (!p) return;
+    const copias = prompt('Quantas etiquetas de "' + p.nome + '" (' + BRL(p.preco) + ')?', '1');
+    if (copias === null) return;
+    imprimirEtiquetas([p], Math.max(1, parseInt(copias) || 1));
+  });
   el.querySelectorAll('[data-excluir]').forEach(b => b.onclick = () => {
     if (!confirm('Excluir este produto?')) return;
     u.produtos = u.produtos.filter(p => p.id !== b.dataset.excluir);
@@ -469,7 +484,7 @@ function renderizarCatalogo() {
    e finaliza: uma venda só no relatório, estoque baixa de uma vez. */
 function carrinhoDe(u) { if (!Array.isArray(u.carrinho)) u.carrinho = []; return u.carrinho; }
 function unidadesDoItem(p, item) { return item.tipo === 'pacote' ? item.qtd * (p.unidadesPacote || 1) : item.qtd; }
-function precoDoItem(p, item) { return item.tipo === 'pacote' ? (p.precoPacote || 0) : (p.preco || 0); }
+function precoDoItem(p, item) { if (item.precoUnit != null) return item.precoUnit; return item.tipo === 'pacote' ? (p.precoPacote || 0) : (p.preco || 0); }
 function totalCarrinho(u) {
   return carrinhoDe(u).reduce((s, item) => {
     const p = u.produtos.find(x => x.id === item.produtoId);
@@ -660,7 +675,7 @@ function finalizarVendaCarrinho() {
     const preco = precoDoItem(p, item);
     return { produtoId: p.id, nome: p.nome + (item.tipo === 'pacote' ? ' (pacote c/' + p.unidadesPacote + ')' : ''),
       tipo: item.tipo, qtdItens: item.qtd, quantidade: unidadesDoItem(p, item),
-      precoUnit: preco, total: Math.round(preco * item.qtd * 100) / 100 };
+      precoUnit: preco, custoUnit: custoUnitarioEstoque(p), total: Math.round(preco * item.qtd * 100) / 100 };
   });
   itens.forEach(it => { const p = u.produtos.find(x => x.id === it.produtoId); p.estoque -= it.quantidade; });
   const qtdItens = itens.reduce((s, i) => s + i.qtdItens, 0);
@@ -1587,8 +1602,10 @@ function gerarRelatorio() {
   const porPagamento = {};
   vendas.forEach(v => { const k = v.pagamento || 'Sem registro'; porPagamento[k] = (porPagamento[k] || 0) + v.total; });
   const top = topProdutos(u, vendas, 5);
+  const lucro = lucroPeriodo(u, vendas);
   $('resultadoRelatorio').innerHTML = `
     <p><strong>Total no período: ${BRL(total)}</strong> · ${vendas.length} venda(s) · Ticket médio: ${BRL(vendas.length ? total / vendas.length : 0)}</p>
+    <p><strong>Lucro estimado no período: ${BRL(lucro.lucro)}</strong> (receita ${BRL(lucro.receita)} − custo ${BRL(lucro.custo)}${lucro.receita ? ' · margem ' + String(lucro.margemPct).replace('.', ',') + '%' : ''})${lucro.itensSemCusto ? '<br><span class="estoque-baixo">⚠ ' + lucro.itensSemCusto + ' item(ns) sem custo cadastrado entraram com custo R$ 0 — o lucro real pode ser menor. Cadastre o custo no produto para o cálculo ficar certo.</span>' : ''}</p>
     ${Object.entries(porCanal).map(([c, v]) => `<div>${esc(c)} — ${BRL(v)}</div><div class="barra"><div style="width:${Math.round(v / max * 100)}%"></div></div>`).join('') || '<p class="sub">Sem vendas no período.</p>'}
     ${Object.keys(porPagamento).length ? '<h3>Por forma de pagamento</h3>' + Object.entries(porPagamento).sort((a,b)=>b[1]-a[1]).map(([k, v]) => `<div>${esc(k)} — ${BRL(v)}</div>`).join('') : ''}
     ${top.length ? '<h3>Produtos que mais venderam no período</h3>' + top.map((t, i) => `<div>${i + 1}. ${esc(t.nome)} — ${t.quantidade} un. · ${BRL(t.total)}</div>`).join('') : ''}`;
@@ -1604,7 +1621,7 @@ function registrarVenda() {
   const canal = $('vendaCanal').value.trim() || 'Feira da Lua';
   p.estoque -= qtd;
   const pagamento = (($('vendaPagamento') || {}).value || 'Pix').trim() || 'Pix';
-  u.vendas.push({ id: uid(), produtoId: p.id, nome: p.nome, quantidade: qtd, precoUnit: p.preco, total: p.preco * qtd, canal, data: $('vendaData').value || hojeISO(), pagamento, recebido: pagamento !== 'Fiado' });
+  u.vendas.push({ id: uid(), produtoId: p.id, nome: p.nome, quantidade: qtd, precoUnit: p.preco, custoUnit: custoUnitarioEstoque(p), total: p.preco * qtd, canal, data: $('vendaData').value || hojeISO(), pagamento, recebido: pagamento !== 'Fiado' });
   salvarDB(); renderizarRelatorio();
   mostrarMsg($('msgVenda'), 'Venda registrada: ' + p.nome + ' × ' + qtd + ' — ' + BRL(p.preco * qtd) + '.', 'ok');
 }
@@ -1700,6 +1717,331 @@ function baixarTexto(nome, texto, tipo) {
   a.href = URL.createObjectURL(new Blob([texto], { type: tipo || 'text/csv;charset=utf-8' }));
   a.download = nome; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ---------- orçamentos, etiquetas, contas a pagar, lucro ----------
+   Uso particular (Marco e Flávia): orçamento vira venda pelo mesmo
+   carrinho da aba Vendas (baixa de estoque numa lógica só). Dados em
+   u.orcamentos e u.contasPagar, dentro do backup e do Drive. */
+function orcamentosDe(u) { if (!Array.isArray(u.orcamentos)) u.orcamentos = []; return u.orcamentos; }
+function contasPagarDe(u) { if (!Array.isArray(u.contasPagar)) u.contasPagar = []; return u.contasPagar; }
+function somarDiasISO(dataISO, dias) {
+  const d = new Date((dataISO || hojeISO()) + 'T12:00:00');
+  d.setDate(d.getDate() + (parseInt(dias) || 0));
+  return d.toISOString().slice(0, 10);
+}
+function formatarDataBR(dataISO) {
+  const p = String(dataISO || '').split('-');
+  return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : (dataISO || '');
+}
+function subtotalOrcamento(o) { return (o.itens || []).reduce((s, it) => s + (it.total != null ? it.total : (it.precoUnit || 0) * (it.qtd || 0)), 0); }
+function totalOrcamento(o) {
+  const sub = subtotalOrcamento(o);
+  const desconto = Math.min(sub, Math.max(0, +o.desconto || 0));
+  return Math.round((sub - desconto) * 100) / 100;
+}
+function statusOrcamento(o, hoje) {
+  if (o.status === 'aberto' && o.validoAte && o.validoAte < (hoje || hojeISO())) return 'expirado';
+  return o.status || 'aberto';
+}
+function criarOrcamento(dados) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  dados = dados || {};
+  const itensBrutos = Array.isArray(dados.itens) ? dados.itens : [];
+  if (!itensBrutos.length) return { erro: 'Adicione pelo menos um item ao orçamento.' };
+  const itens = [];
+  for (const it of itensBrutos) {
+    const p = u.produtos.find(x => x.id === it.produtoId);
+    if (!p) return { erro: 'Um item do orçamento não está mais no catálogo.' };
+    const qtd = Math.max(1, parseInt(it.qtd) || 1);
+    const precoUnit = it.precoUnit != null && it.precoUnit !== '' ? Math.max(0, parseFloat(String(it.precoUnit).replace(',', '.')) || 0) : (p.preco || 0);
+    itens.push({ produtoId: p.id, nome: p.nome, qtd, precoUnit, total: Math.round(precoUnit * qtd * 100) / 100 });
+  }
+  const telDigitos = String((dados.cliente && dados.cliente.telefone) || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+  if (telDigitos && ![10, 11].includes(telDigitos.length)) return { erro: 'Telefone inválido: use DDD + número (10 ou 11 dígitos) ou deixe em branco.' };
+  const validadeDias = dados.validadeDias != null ? Math.max(0, parseInt(dados.validadeDias) || 0) : 7;
+  const criadoEm = dados.criadoEm || hojeISO();
+  const orcamento = {
+    id: uid(), criadoEm, validadeDias, validoAte: somarDiasISO(criadoEm, validadeDias),
+    cliente: { nome: String((dados.cliente && dados.cliente.nome) || '').trim().slice(0, 120), telefone: telDigitos ? formatarTelefone(telDigitos) : '' },
+    itens, desconto: Math.max(0, parseFloat(String(dados.desconto || 0).replace(',', '.')) || 0),
+    observacao: String(dados.observacao || '').trim().slice(0, 500), status: 'aberto', vendaId: null
+  };
+  orcamentosDe(u).push(orcamento);
+  salvarDB();
+  return { orcamento };
+}
+function textoOrcamento(o) {
+  const linhas = ['Orçamento — NVPrint3D' + (o.cliente && o.cliente.nome ? ' para ' + o.cliente.nome : ''), 'Data: ' + formatarDataBR(o.criadoEm), ''];
+  (o.itens || []).forEach(it => linhas.push('• ' + it.nome + ' × ' + it.qtd + ' — ' + BRL(it.total)));
+  if (o.desconto) linhas.push('Desconto: − ' + BRL(o.desconto));
+  linhas.push('Total: ' + BRL(totalOrcamento(o)));
+  if (o.validoAte) linhas.push('Válido até ' + formatarDataBR(o.validoAte) + '.');
+  if (o.observacao) linhas.push('', o.observacao);
+  linhas.push('', 'Qualquer dúvida é só chamar. Obrigado!');
+  return linhas.join('\n');
+}
+function linkWhatsAppOrcamento(o) {
+  const tel = String((o.cliente && o.cliente.telefone) || '').replace(/\D/g, '');
+  return 'https://wa.me/' + (tel ? '55' + tel : '') + '?text=' + encodeURIComponent(textoOrcamento(o));
+}
+function orcamentoImpressaoHTML(o) {
+  return `<div class="orcamento-impresso"><h1>Orçamento — NVPrint3D</h1>
+    <p>Data: ${formatarDataBR(o.criadoEm)}${o.cliente && o.cliente.nome ? ' · Cliente: ' + esc(o.cliente.nome) : ''}${o.cliente && o.cliente.telefone ? ' · ' + esc(o.cliente.telefone) : ''}</p>
+    <table><tr><th>Item</th><th>Qtd</th><th>Preço unit.</th><th>Total</th></tr>
+    ${(o.itens || []).map(it => `<tr><td>${esc(it.nome)}</td><td>${it.qtd}</td><td>${BRL(it.precoUnit)}</td><td>${BRL(it.total)}</td></tr>`).join('')}</table>
+    ${o.desconto ? `<p style="text-align:right">Desconto: − ${BRL(o.desconto)}</p>` : ''}
+    <p class="total">Total: ${BRL(totalOrcamento(o))}</p>
+    ${o.validoAte ? `<p>Válido até ${formatarDataBR(o.validoAte)}.</p>` : ''}
+    ${o.observacao ? `<p>${esc(o.observacao)}</p>` : ''}
+    <p>Obrigado!</p></div>`;
+}
+function gerarEtiquetasHTML(produtos, copias) {
+  const n = Math.max(1, parseInt(copias) || 1);
+  const etiquetas = [];
+  (produtos || []).forEach(p => {
+    for (let i = 0; i < n; i++)
+      etiquetas.push(`<div class="etiqueta"><div class="nome">${esc(p.nome)}</div><div class="preco">${BRL(p.preco)}</div>${p.codigo ? `<div class="codigo">${esc(p.codigo)}</div>` : ''}</div>`);
+  });
+  return `<div class="etiquetas">${etiquetas.join('')}</div>`;
+}
+function imprimirHTML(html) {
+  const area = $('areaImpressao'); if (!area) return;
+  area.innerHTML = html;
+  if (typeof window !== 'undefined' && window.print) window.print();
+}
+function imprimirOrcamento(id) {
+  const u = usuarioAtual(); const o = u && orcamentosDe(u).find(x => x.id === id);
+  if (o) imprimirHTML(orcamentoImpressaoHTML(o));
+}
+function imprimirEtiquetas(produtos, copias) {
+  if (!produtos || !produtos.length) return alert('Nenhum produto para imprimir etiqueta.');
+  imprimirHTML(gerarEtiquetasHTML(produtos, copias));
+}
+function alterarStatusOrcamento(id, status) {
+  const u = usuarioAtual(); const o = u && orcamentosDe(u).find(x => x.id === id);
+  if (!o || !['aberto', 'aprovado', 'recusado'].includes(status)) return null;
+  o.status = status; salvarDB(); renderizarOrcamentos();
+  return o;
+}
+function excluirOrcamento(id) {
+  const u = usuarioAtual(); if (!u) return;
+  u.orcamentos = orcamentosDe(u).filter(x => x.id !== id);
+  salvarDB(); renderizarOrcamentos();
+}
+/* Converter orçamento aprovado em venda: carrega os itens no carrinho
+   (com o preço combinado no orçamento) e finaliza pelo fluxo normal
+   da aba Vendas — mesma validação e baixa de estoque, sem duplicar. */
+function converterOrcamentoEmVenda(id) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  const o = orcamentosDe(u).find(x => x.id === id);
+  if (!o) return { erro: 'Orçamento não encontrado.' };
+  if (o.status === 'convertido') return { erro: 'Este orçamento já virou venda.' };
+  if (statusOrcamento(o) !== 'aprovado') return { erro: 'Só orçamento aprovado vira venda. Aprove o orçamento antes de converter.' };
+  if (carrinhoDe(u).length) return { erro: 'O carrinho da aba Vendas não está vazio. Finalize ou limpe o carrinho antes de converter o orçamento.' };
+  for (const it of o.itens) {
+    const p = u.produtos.find(x => x.id === it.produtoId);
+    if (!p) return { erro: 'Produto fora do catálogo: ' + it.nome + '. Não dá para converter.' };
+    if (it.qtd > p.estoque) return { erro: 'Estoque insuficiente de "' + p.nome + '": orçamento pede ' + it.qtd + ' un., estoque tem ' + p.estoque + '.' };
+  }
+  const vendasAntes = u.vendas.length;
+  u.carrinho = o.itens.map(it => ({ produtoId: it.produtoId, tipo: 'unidade', qtd: it.qtd, precoUnit: it.precoUnit }));
+  if ($('carrinhoDesconto')) $('carrinhoDesconto').value = o.desconto || '';
+  if ($('carrinhoCanal')) $('carrinhoCanal').value = 'Orçamento';
+  if ($('carrinhoData')) $('carrinhoData').value = hojeISO();
+  if ($('clienteNome')) $('clienteNome').value = (o.cliente && o.cliente.nome) || '';
+  if ($('clienteCpf')) $('clienteCpf').value = '';
+  if ($('clienteTelefone')) $('clienteTelefone').value = (o.cliente && o.cliente.telefone) || '';
+  finalizarVendaCarrinho();
+  if (u.vendas.length === vendasAntes) {
+    const msg = ($('msgFinalizarVenda') || {}).innerHTML || '';
+    return { erro: 'Não consegui finalizar a venda do orçamento. Veja a aba Vendas: os itens ficaram no carrinho para você conferir. ' + msg.replace(/<[^>]+>/g, '') };
+  }
+  const venda = u.vendas[u.vendas.length - 1];
+  o.status = 'convertido'; o.vendaId = venda.id;
+  salvarDB(); renderizarOrcamentos();
+  return { venda, orcamento: o };
+}
+/* itens do orçamento em montagem (ainda não salvo) */
+let orcItensTemp = [];
+function atualizarSeletorOrcamento(u) {
+  u = u || usuarioAtual(); if (!u) return;
+  const sel = $('orcProduto'); if (!sel) return;
+  const anterior = sel.value;
+  const ordenados = u.produtos.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+  sel.innerHTML = '<option value="">Selecione um produto…</option>' + ordenados
+    .map(p => `<option value="${esc(p.id)}">${esc(p.nome)} — ${BRL(p.preco)} (estoque ${p.estoque})</option>`).join('')
+    + (ordenados.length ? '' : '<option value="" disabled>Nenhum produto cadastrado — cadastre no catálogo</option>');
+  sel.value = ordenados.some(p => p.id === anterior) ? anterior : '';
+}
+function renderizarItensOrcamentoTemp() {
+  const u = usuarioAtual();
+  const el = $('listaItensOrcamento'); if (!el || !u) return;
+  el.innerHTML = orcItensTemp.length ? orcItensTemp.map((it, i) => {
+    const p = u.produtos.find(x => x.id === it.produtoId);
+    return `<div class="produto"><div class="info"><strong>${esc(p ? p.nome : it.nome || 'Produto')}</strong>
+      <div class="meta">${it.qtd} × ${BRL(it.precoUnit)}</div></div>
+      <div class="preco">${BRL(it.precoUnit * it.qtd)}</div>
+      <button class="btn sec peq" data-orc-remover-item="${i}">Remover</button></div>`;
+  }).join('') : '<p class="sub">Nenhum item ainda. Escolha o produto acima e toque em Adicionar item.</p>';
+  el.querySelectorAll('[data-orc-remover-item]').forEach(b => b.onclick = () => { orcItensTemp.splice(+b.dataset.orcRemoverItem, 1); renderizarItensOrcamentoTemp(); });
+  const subtotal = orcItensTemp.reduce((s, it) => s + it.precoUnit * it.qtd, 0);
+  const desconto = Math.min(subtotal, Math.max(0, parseFloat(String(($('orcDesconto') || {}).value || '').replace(',', '.')) || 0));
+  const resumo = $('resumoOrcamento');
+  if (resumo) resumo.innerHTML = orcItensTemp.length
+    ? `<p>Subtotal: <strong>${BRL(subtotal)}</strong>${desconto ? ' · Desconto: <strong>− ' + BRL(desconto) + '</strong>' : ''}</p><p style="font-size:20px">Total do orçamento: <strong>${BRL(subtotal - desconto)}</strong></p>` : '';
+}
+function adicionarItemOrcamentoTemp() {
+  const u = usuarioAtual(); if (!u) return;
+  const p = u.produtos.find(x => x.id === $('orcProduto').value);
+  if (!p) return mostrarMsg($('msgOrcamento'), 'Selecione um produto primeiro.', 'erro');
+  const qtd = Math.max(1, parseInt($('orcQtd').value) || 1);
+  const precoDigitado = String($('orcPreco').value || '').trim();
+  const precoUnit = precoDigitado ? Math.max(0, parseFloat(precoDigitado.replace(',', '.')) || 0) : (p.preco || 0);
+  const existente = orcItensTemp.find(it => it.produtoId === p.id && it.precoUnit === precoUnit);
+  if (existente) existente.qtd += qtd;
+  else orcItensTemp.push({ produtoId: p.id, nome: p.nome, qtd, precoUnit });
+  mostrarMsg($('msgOrcamento'), '', '');
+  renderizarItensOrcamentoTemp();
+}
+function salvarOrcamentoDaTela() {
+  const r = criarOrcamento({
+    itens: orcItensTemp,
+    cliente: { nome: $('orcClienteNome').value, telefone: $('orcClienteTelefone').value },
+    desconto: $('orcDesconto').value, validadeDias: $('orcValidade').value, observacao: $('orcObservacao').value
+  });
+  if (r.erro) return mostrarMsg($('msgOrcamento'), r.erro, 'erro');
+  orcItensTemp = [];
+  ['orcClienteNome', 'orcClienteTelefone', 'orcDesconto', 'orcObservacao', 'orcPreco'].forEach(id => { if ($(id)) $(id).value = ''; });
+  if ($('orcQtd')) $('orcQtd').value = 1;
+  renderizarOrcamentos();
+  mostrarMsg($('msgOrcamento'), '✅ Orçamento salvo: ' + BRL(totalOrcamento(r.orcamento)) + ', válido até ' + formatarDataBR(r.orcamento.validoAte) + '. Envie pelo WhatsApp na lista abaixo.', 'ok');
+}
+const ROTULO_STATUS_ORCAMENTO = { aberto: 'Aberto', aprovado: 'Aprovado', recusado: 'Recusado', expirado: 'Expirado', convertido: 'Virou venda' };
+function renderizarOrcamentos() {
+  const u = usuarioAtual(); if (!u) return;
+  atualizarSeletorOrcamento(u);
+  renderizarItensOrcamentoTemp();
+  const el = $('listaOrcamentos'); if (!el) return;
+  const lista = orcamentosDe(u).slice().reverse();
+  el.innerHTML = lista.length ? lista.map(o => {
+    const st = statusOrcamento(o);
+    return `<div class="produto"><div class="info">
+      <strong>${o.cliente && o.cliente.nome ? esc(o.cliente.nome) : 'Orçamento sem cliente'}</strong>
+      <span class="badge ${st}">${ROTULO_STATUS_ORCAMENTO[st] || st}</span>
+      ${(o.itens || []).map(it => `<div class="meta">• ${esc(it.nome)} × ${it.qtd} — ${BRL(it.total)}</div>`).join('')}
+      ${o.desconto ? `<div class="meta">Desconto: − ${BRL(o.desconto)}</div>` : ''}
+      <div class="meta">${formatarDataBR(o.criadoEm)} · válido até ${formatarDataBR(o.validoAte)}${o.cliente && o.cliente.telefone ? ' · ' + esc(o.cliente.telefone) : ''}${o.observacao ? ' · ' + esc(o.observacao) : ''}</div>
+      </div>
+      <div class="preco">${BRL(totalOrcamento(o))}</div>
+      <div class="linha" style="flex-wrap:wrap;gap:4px">
+        <button class="btn sec peq" data-orc-whats="${o.id}">WhatsApp</button>
+        <button class="btn sec peq" data-orc-imprimir="${o.id}">Imprimir/PDF</button>
+        ${st === 'aberto' || st === 'expirado' ? `<button class="btn peq" data-orc-aprovar="${o.id}">Aprovar</button><button class="btn sec peq" data-orc-recusar="${o.id}">Recusar</button>` : ''}
+        ${st === 'aprovado' ? `<button class="btn peq" data-orc-converter="${o.id}">✅ Converter em venda</button><button class="btn sec peq" data-orc-recusar="${o.id}">Recusar</button>` : ''}
+        <button class="btn sec peq" data-orc-excluir="${o.id}">Excluir</button>
+      </div></div>`;
+  }).join('') : '<p class="sub">Nenhum orçamento salvo ainda.</p>';
+  const porId = id => orcamentosDe(u).find(x => x.id === id);
+  el.querySelectorAll('[data-orc-whats]').forEach(b => b.onclick = () => { const o = porId(b.dataset.orcWhats); if (o) window.open(linkWhatsAppOrcamento(o), '_blank'); });
+  el.querySelectorAll('[data-orc-imprimir]').forEach(b => b.onclick = () => imprimirOrcamento(b.dataset.orcImprimir));
+  el.querySelectorAll('[data-orc-aprovar]').forEach(b => b.onclick = () => alterarStatusOrcamento(b.dataset.orcAprovar, 'aprovado'));
+  el.querySelectorAll('[data-orc-recusar]').forEach(b => b.onclick = () => alterarStatusOrcamento(b.dataset.orcRecusar, 'recusado'));
+  el.querySelectorAll('[data-orc-excluir]').forEach(b => b.onclick = () => { if (confirm('Excluir este orçamento?')) excluirOrcamento(b.dataset.orcExcluir); });
+  el.querySelectorAll('[data-orc-converter]').forEach(b => b.onclick = () => {
+    if (!confirm('Converter este orçamento em venda? O estoque baixa agora, pelo fluxo da aba Vendas.')) return;
+    const r = converterOrcamentoEmVenda(b.dataset.orcConverter);
+    if (r.erro) { alert(r.erro); if (carrinhoDe(u).length) mostrarAba('vendas'); }
+    else alert('✅ Venda registrada: ' + BRL(r.venda.total) + '. Estoque baixado e venda no relatório.');
+  });
+}
+/* ---------- contas a pagar ---------- */
+function statusConta(c, hoje) {
+  if (c.pago) return 'pago';
+  return c.vencimento && c.vencimento < (hoje || hojeISO()) ? 'vencida' : 'pendente';
+}
+function adicionarContaPagar(dados) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  dados = dados || {};
+  const fornecedor = String(dados.fornecedor || '').trim().slice(0, 120);
+  const valor = Math.round((parseFloat(String(dados.valor || 0).replace(',', '.')) || 0) * 100) / 100;
+  if (!fornecedor) return { erro: 'Informe o fornecedor ou nome da conta.' };
+  if (!(valor > 0)) return { erro: 'Informe um valor maior que zero.' };
+  if (!dados.vencimento) return { erro: 'Informe a data de vencimento.' };
+  const conta = { id: uid(), fornecedor, descricao: String(dados.descricao || '').trim().slice(0, 200), valor, vencimento: dados.vencimento, pago: false, pagoEm: null, criadoEm: hojeISO() };
+  contasPagarDe(u).push(conta);
+  salvarDB();
+  return { conta };
+}
+function alternarContaPaga(id) {
+  const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
+  if (!c) return null;
+  c.pago = !c.pago; c.pagoEm = c.pago ? hojeISO() : null;
+  salvarDB(); renderizarContas();
+  return c;
+}
+function excluirContaPagar(id) {
+  const u = usuarioAtual(); if (!u) return;
+  u.contasPagar = contasPagarDe(u).filter(x => x.id !== id);
+  salvarDB(); renderizarContas();
+}
+function resumoContasPagar(u, hoje) {
+  const ref = hoje || hojeISO(), mes = ref.slice(0, 7);
+  const contas = contasPagarDe(u);
+  const soma = lista => Math.round(lista.reduce((s, c) => s + (c.valor || 0), 0) * 100) / 100;
+  const pendentes = contas.filter(c => !c.pago);
+  const vencidas = pendentes.filter(c => statusConta(c, ref) === 'vencida');
+  const vencemMes = pendentes.filter(c => (c.vencimento || '').slice(0, 7) === mes);
+  return { pendente: soma(pendentes), qtdPendente: pendentes.length, vencido: soma(vencidas), qtdVencido: vencidas.length, mes: soma(vencemMes), qtdMes: vencemMes.length };
+}
+function renderizarContas() {
+  const u = usuarioAtual(); if (!u) return;
+  if ($('contaVencimento') && !$('contaVencimento').value) $('contaVencimento').value = hojeISO();
+  const r = resumoContasPagar(u);
+  const resumo = $('resumoContas');
+  if (resumo) resumo.innerHTML = `<div class="grid2">
+    <div class="card"><strong>A pagar (pendente)</strong><div class="preco">${BRL(r.pendente)}</div><div class="meta">${r.qtdPendente} conta(s)</div></div>
+    <div class="card"><strong>Vencidas</strong><div class="preco ${r.qtdVencido ? 'estoque-baixo' : ''}">${BRL(r.vencido)}</div><div class="meta">${r.qtdVencido} conta(s)${r.qtdVencido ? ' — ⚠ pague ou renegocie' : ''}</div></div>
+    <div class="card"><strong>Vencem este mês</strong><div class="preco">${BRL(r.mes)}</div><div class="meta">${r.qtdMes} conta(s) pendente(s)</div></div>
+  </div>`;
+  const el = $('listaContas'); if (!el) return;
+  const lista = contasPagarDe(u).slice().sort((a, b) => (a.pago - b.pago) || String(a.vencimento).localeCompare(String(b.vencimento)));
+  el.innerHTML = lista.length ? lista.map(c => {
+    const st = statusConta(c);
+    return `<div class="produto"><div class="info">
+      <strong>${esc(c.fornecedor)}</strong> <span class="badge ${st}">${st === 'pago' ? 'Pago' : st === 'vencida' ? '⚠ Vencida' : 'Pendente'}</span>
+      <div class="meta">Vencimento: ${formatarDataBR(c.vencimento)}${c.descricao ? ' · ' + esc(c.descricao) : ''}${c.pago && c.pagoEm ? ' · pago em ' + formatarDataBR(c.pagoEm) : ''}</div>
+      </div>
+      <div class="preco">${BRL(c.valor)}</div>
+      <div class="linha" style="flex-wrap:wrap;gap:4px">
+        <button class="btn ${c.pago ? 'sec' : ''} peq" data-conta-pagar="${c.id}">${c.pago ? 'Desmarcar pago' : 'Marcar pago'}</button>
+        <button class="btn sec peq" data-conta-excluir="${c.id}">Excluir</button>
+      </div></div>`;
+  }).join('') : '<p class="sub">Nenhuma conta cadastrada ainda.</p>';
+  el.querySelectorAll('[data-conta-pagar]').forEach(b => b.onclick = () => alternarContaPaga(b.dataset.contaPagar));
+  el.querySelectorAll('[data-conta-excluir]').forEach(b => b.onclick = () => { if (confirm('Excluir esta conta?')) excluirContaPagar(b.dataset.contaExcluir); });
+}
+/* ---------- lucro estimado ----------
+   Receita = total da venda (já com desconto). Custo = custo cadastrado
+   (foto do custo na venda, quando existe; senão o custo atual do
+   produto) × unidades vendidas. Produto sem custo ou fora do catálogo
+   entra com custo 0 e é sinalizado, para o lucro não parecer maior. */
+function lucroPeriodo(u, vendas) {
+  let receita = 0, custo = 0, itensSemCusto = 0;
+  (vendas || []).forEach(v => {
+    receita += v.total || 0;
+    const itens = Array.isArray(v.itens) ? v.itens : [{ produtoId: v.produtoId, quantidade: v.quantidade || 0, custoUnit: v.custoUnit }];
+    itens.forEach(it => {
+      const p = it.produtoId ? u.produtos.find(x => x.id === it.produtoId) : null;
+      const custoUnit = it.custoUnit != null ? it.custoUnit : (p ? custoUnitarioEstoque(p) : 0);
+      if (!(custoUnit > 0)) itensSemCusto++;
+      custo += (custoUnit || 0) * (it.quantidade || 0);
+    });
+  });
+  receita = Math.round(receita * 100) / 100;
+  custo = Math.round(custo * 100) / 100;
+  const lucro = Math.round((receita - custo) * 100) / 100;
+  return { receita, custo, lucro, margemPct: receita > 0 ? Math.round(lucro / receita * 1000) / 10 : 0, itensSemCusto };
 }
 
 /* ---------- planos ---------- */
@@ -1819,7 +2161,7 @@ function salvarAjustes() {
 /* ---------- servidor e migração de dados ---------- */
 function exportarBackup() {
   const u = usuarioAtual();
-  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null };
+  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null };
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1834,7 +2176,7 @@ function importarBackup(arquivo) {
       if (!dados.produtos || !dados.vendas) throw new Error('formato inválido');
       const u = usuarioAtual();
       if (!confirm('Restaurar o backup? Os dados atuais (produtos, vendas e ajustes) serão substituídos.')) return;
-      u.produtos = dados.produtos; u.vendas = dados.vendas; u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
+      u.produtos = dados.produtos; u.vendas = dados.vendas; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
       if (dados.ajustes) u.ajustes = dados.ajustes;
       salvarDB(); carregarAjustesNaTela(); renderizarCatalogo();
       mostrarMsg($('msgServidor'), 'Backup restaurado: ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s).', 'ok');
@@ -1870,7 +2212,7 @@ function garantirDrive(u) {
 function montarPayloadDrive(revision) {
   const u = usuarioAtual();
   return { app: 'NVPrint3d Comercial', versao: 2, exportadoEm: new Date().toISOString(),
-    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
+    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
     plano: u.plano, planoAte: u.planoAte,
     sync: { revision, updatedAt: new Date().toISOString(), deviceId: (localStorage.getItem('nvprint3d_device_id') || (() => { const d = uid(); localStorage.setItem('nvprint3d_device_id', d); return d; })()) } };
 }
@@ -1890,7 +2232,7 @@ window.NVDriveContexto = function () {
       if (!remoto || !Array.isArray(remoto.produtos) || !Array.isArray(remoto.vendas)) throw new Error('Arquivo do Drive inválido.');
       window.__nvAplicandoRemoto = true;
       try {
-        u.produtos = remoto.produtos; u.vendas = remoto.vendas; u.nfeImportadas = remoto.nfeImportadas || u.nfeImportadas || []; u.ultimaImportacaoNfe = remoto.ultimaImportacaoNfe || null;
+        u.produtos = remoto.produtos; u.vendas = remoto.vendas; u.orcamentos = remoto.orcamentos || []; u.contasPagar = remoto.contasPagar || []; u.nfeImportadas = remoto.nfeImportadas || u.nfeImportadas || []; u.ultimaImportacaoNfe = remoto.ultimaImportacaoNfe || null;
         if (remoto.ajustes) u.ajustes = remoto.ajustes;
         if (remoto.usuario && remoto.usuario.googleSub) u.googleSub = remoto.usuario.googleSub;
         if (remoto.plano) { u.plano = remoto.plano; u.planoAte = remoto.planoAte || null; }
@@ -2123,6 +2465,31 @@ function ligarEventos() {
   };
   $('driveAuto').onchange = () => { const u = usuarioAtual(); garantirDrive(u).auto = $('driveAuto').checked; salvarDB(); atualizarStatusDrive(); };
   $('btnCadastrarCliente').onclick = cadastrarCliente;
+  const bOrcAdd = $('btnOrcAdicionarItem'); if (bOrcAdd) bOrcAdd.onclick = adicionarItemOrcamentoTemp;
+  const selOrc = $('orcProduto');
+  if (selOrc) selOrc.addEventListener('change', () => {
+    const u = usuarioAtual(); const p = u && u.produtos.find(x => x.id === selOrc.value);
+    if (p && $('orcPreco')) $('orcPreco').value = p.preco || '';
+  });
+  const inpOrcDesc = $('orcDesconto'); if (inpOrcDesc) inpOrcDesc.addEventListener('input', renderizarItensOrcamentoTemp);
+  const bOrcSalvar = $('btnSalvarOrcamento'); if (bOrcSalvar) bOrcSalvar.onclick = salvarOrcamentoDaTela;
+  const bOrcLimpar = $('btnLimparOrcamento');
+  if (bOrcLimpar) bOrcLimpar.onclick = () => {
+    orcItensTemp = [];
+    ['orcClienteNome', 'orcClienteTelefone', 'orcDesconto', 'orcObservacao', 'orcPreco'].forEach(id => { if ($(id)) $(id).value = ''; });
+    if ($('orcQtd')) $('orcQtd').value = 1;
+    if ($('orcValidade')) $('orcValidade').value = 7;
+    mostrarMsg($('msgOrcamento'), '', '');
+    renderizarItensOrcamentoTemp();
+  };
+  const bContaAdd = $('btnAdicionarConta');
+  if (bContaAdd) bContaAdd.onclick = () => {
+    const r = adicionarContaPagar({ fornecedor: $('contaFornecedor').value, valor: $('contaValor').value, vencimento: $('contaVencimento').value, descricao: $('contaDescricao').value });
+    if (r.erro) return mostrarMsg($('msgConta'), r.erro, 'erro');
+    ['contaFornecedor', 'contaValor', 'contaDescricao'].forEach(id => { if ($(id)) $(id).value = ''; });
+    renderizarContas();
+    mostrarMsg($('msgConta'), '✅ Conta adicionada: ' + r.conta.fornecedor + ' — ' + BRL(r.conta.valor) + ' vencendo em ' + formatarDataBR(r.conta.vencimento) + '.', 'ok');
+  };
 }
 document.addEventListener('DOMContentLoaded', () => {
   ligarEventos();

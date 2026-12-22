@@ -66,3 +66,25 @@ footer { text-align: center; color: var(--cinza); font-size: 12px; padding: 20px
 .lightbox-foto img { max-width: 96vw; max-height: 84vh; object-fit: contain; border-radius: 10px; background: #fff; }
 .lightbox-fechar { position: absolute; top: 12px; right: 16px; background: #fff; border: none; border-radius: 50%; width: 40px; height: 40px; font-size: 24px; font-weight: 800; cursor: pointer; }
 .lightbox-legenda { color: #fff; margin-top: 10px; text-align: center; font-size: 15px; }
+
+/* orçamentos, contas a pagar e impressão (orçamento/etiquetas) */
+.badge.aberto { background: #fef9c3; color: #854d0e; }
+.badge.aprovado { background: #dcfce7; color: #166534; }
+.badge.recusado, .badge.vencida { background: #fee2e2; color: #991b1b; }
+.badge.expirado { background: #e5e7eb; color: #374151; }
+.badge.convertido, .badge.pago { background: #dbeafe; color: #1e40af; }
+#areaImpressao { display: none; }
+.etiquetas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.etiqueta { border: 1px dashed #999; border-radius: 8px; padding: 12px 8px; text-align: center; page-break-inside: avoid; }
+.etiqueta .nome { font-weight: 700; font-size: 14px; }
+.etiqueta .preco { font-weight: 800; font-size: 22px; margin-top: 4px; }
+.etiqueta .codigo { color: #555; font-size: 11px; margin-top: 2px; }
+.orcamento-impresso { font-size: 15px; line-height: 1.5; }
+.orcamento-impresso h1 { font-size: 22px; margin-bottom: 8px; }
+.orcamento-impresso table { margin: 12px 0; }
+.orcamento-impresso .total { font-size: 19px; font-weight: 800; text-align: right; margin-top: 10px; }
+@media print {
+  body > *:not(#areaImpressao) { display: none !important; }
+  #areaImpressao { display: block !important; padding: 8px; }
+  @page { size: A4; margin: 12mm; }
+}
