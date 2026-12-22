@@ -108,7 +108,11 @@
       headers: Object.assign({ Authorization: 'Bearer ' + token }, (opcoes && opcoes.headers) || {})
     }));
     if (r.status === 401) { token = null; throw new Error('Sessão do Google expirou. Toque em Conectar Drive de novo.'); }
-    if (!r.ok) throw new Error('Drive respondeu ' + r.status + '. Tente de novo.');
+    if (!r.ok) {
+      let detalhe = '';
+      try { const j = await r.json(); if (j && j.error && j.error.message) detalhe = ': ' + String(j.error.message).replace(/\.$/, ''); } catch (e) {}
+      throw new Error('Drive respondeu ' + r.status + detalhe + '. Tente de novo.');
+    }
     return r;
   }
   async function nomeArquivo(email) {
