@@ -305,6 +305,20 @@
           <input id="pCusto" type="number" min="0" step="0.01" placeholder="Custo de compra"></div>
         </div>
         <div class="grid2">
+          <div><label for="pCustoNota">🔒 Custo da nota (somente leitura)</label>
+          <input id="pCustoNota" type="number" readonly placeholder="Sem nota registrada"></div>
+          <div>
+            <p class="sub" id="pCustoNotaInfo" style="margin-top:22px">Sem custo de nota registrado: custo livre para editar.</p>
+            <button type="button" class="btn sec peq" id="btnDestravarCusto" style="display:none">🔓 Destravar para alterar manualmente</button>
+            <button type="button" class="btn sec peq" id="btnVoltarCustoNota" style="display:none">↩ Voltar ao custo da nota</button>
+          </div>
+        </div>
+        <div class="grid2">
+          <div><label for="pPercentualCusto">% sobre o custo (só deste produto)</label>
+          <input id="pPercentualCusto" type="text" inputmode="decimal" placeholder="Ex.: 100 = preço é o dobro do custo"></div>
+          <div><p class="sub" id="pMargemTexto" style="margin-top:22px">Margem sobre o preço de venda: — (informe custo e preço)</p></div>
+        </div>
+        <div class="grid2">
           <div><label for="pEstoque" id="labelPEstoque">Estoque (unidades)</label>
           <input id="pEstoque" type="number" min="0" step="0.1" placeholder="5"></div>
           <div><label for="pEstoqueMinimo">Estoque mínimo (alerta repor)</label>
@@ -320,6 +334,11 @@
             <input id="pComprimentoRolo" type="number" min="0" step="0.1" placeholder="Ex.: 10 ou 25"></div>
             <div><label for="pPrecoMetro">Preço de venda por metro (R$/m)</label>
             <input id="pPrecoMetro" type="number" min="0" step="0.01" placeholder="Ex.: 12,90"></div>
+          </div>
+          <div class="grid2">
+            <div><label for="pPercentualMetro">% sobre o custo/metro</label>
+            <input id="pPercentualMetro" type="text" inputmode="decimal" placeholder="Ex.: 100 = dobro do custo/metro"></div>
+            <div><p class="sub" id="pMargemMetroTexto" style="margin-top:22px">Margem do metro sobre o preço/metro: —</p></div>
           </div>
           <p class="sub" id="pCustoMetroTexto">Custo por metro: — (vem do custo do rolo ÷ comprimento)</p>
         </div>

@@ -66,6 +66,34 @@ function custoMetroDe(p) {
   return Math.max(0, numeroFlexivel(p.custoMetro));
 }
 function precoMetroDe(p) { return Math.max(0, numeroFlexivel(p && p.precoMetro)); }
+/* ---------- % sobre o custo (markup) x margem sobre o preço ----------
+   % sobre o custo = ((preço/custo)-1)x100: quanto foi jogado em cima do custo.
+   Margem sobre o preço = ((preço-custo)/preço)x100: quanto sobra de cada venda.
+   Ex.: custo R$ 5,29, preço R$ 14,72 -> 178,3% sobre o custo; margem 64,1%.
+   A % é individual de cada produto (margemPct/margemMetroPct no cadastro) e a
+   tela sempre mostra a % recalculada do preço atual: se o custo mudar numa
+   nota nova, o preço de venda NÃO muda sozinho, só a % exibida muda. */
+function percentualSobreCusto(preco, custo) {
+  const p = numeroFlexivel(preco), c = numeroFlexivel(custo);
+  return c > 0 ? ((p / c) - 1) * 100 : null;
+}
+function margemSobrePreco(preco, custo) {
+  const p = numeroFlexivel(preco), c = numeroFlexivel(custo);
+  return p > 0 ? ((p - c) / p) * 100 : null;
+}
+function precoPorPercentualCusto(custo, pct) {
+  const c = numeroFlexivel(custo), pc = numeroFlexivel(pct);
+  return c > 0 ? Math.round(c * (1 + pc / 100) * 100) / 100 : null;
+}
+function formatarPercentualNumero(v) {
+  return v == null || !isFinite(v) ? '' : (Math.round(v * 10) / 10).toFixed(1).replace('.', ',');
+}
+function formatarPercentual(v) {
+  return v == null || !isFinite(v) ? '—' : formatarPercentualNumero(v) + '%';
+}
+function percentualDigitadoValido(txt) {
+  return /^-?\d+([.,]\d*)?$/.test(String(txt == null ? '' : txt).trim());
+}
 function normalizarProdutoMetro(p) {
   if (!p) return p;
   p.vendePorMetro = !!p.vendePorMetro;
@@ -113,7 +141,7 @@ const AJUDAS = {
   selecionarTudo: ['Selecionar tudo', 'Marca todos os produtos da lista filtrada de uma vez, para excluir, etiquetar ou mudar preço em massa.'],
   excluirMarcados: ['Excluir marcados', 'Apaga os produtos marcados nas caixinhas. Pede confirmação e não apaga vendas já registradas.'],
   etiquetasMarcados: ['Etiquetas dos marcados', 'Imprime uma etiqueta de preço de cada produto marcado, 3 por linha na folha A4.'],
-  precoMarcados: ['Preço dos marcados', 'Muda o preço de todos os marcados de uma vez. “Aumentar preço atual” é reajuste sobre o preço de hoje; “Margem sobre o custo” recalcula pelo custo. O app mostra antes → depois e pede confirmação.'],
+  precoMarcados: ['Preço dos marcados', 'Muda o preço de todos os marcados de uma vez, sempre com prévia antes → depois e confirmação. São duas contas diferentes: “Aumentar preço atual em % (reajuste)” joga a % em cima do preço de hoje (ex.: preço R$ 10,90 + 35% = R$ 14,72); “Definir % sobre o custo” forma o preço pelo custo (ex.: custo R$ 5,29 + 35% = R$ 7,14). Confira a base na prévia antes de confirmar.'],
   venderProduto: ['Vender', 'Coloca o produto no carrinho. Produto em pacote pergunta unidade ou pacote; rolo por metro pergunta quantos metros ou o rolo inteiro.'],
   editarProduto: ['Editar', 'Abre o cadastro para corrigir nome, preço, estoque, foto e a venda por metro do rolo.'],
   etiquetaProduto: ['Etiqueta', 'Imprime etiquetas de preço deste produto. Em rolo por metro, sai o preço do rolo e o preço por metro.'],
@@ -121,6 +149,9 @@ const AJUDAS = {
   removerFotoInternet: ['Remover foto da internet', 'Apaga só a foto automática vinda da internet. Foto tirada por vocês nunca é apagada.'],
   vendePorMetro: ['Vende por metro', 'Para contact e plástico adesivo em rolo: informe o comprimento do rolo, o preço de venda por metro e o estoque em metros. Dá para vender 0,5 m, 1,25 m etc. e o estoque baixa em metros.'],
   comprimentoRolo: ['Comprimento do rolo', 'Quantos metros tem o rolo fechado. Ex.: contact 45 cm x 10 m = 10. O custo por metro é o custo do rolo dividido por esse número.'],
+  percentualCusto: ['% sobre o custo', 'É a % jogada em cima do custo para formar o preço, só deste produto. Ex.: custo R$ 5,29 e preço R$ 14,72 = 178,3% sobre o custo. Digitou a % (ou o custo), o preço recalcula; digitou o preço, a % recalcula. Não confundir com a margem sobre o preço de venda (nesse exemplo, 64,1%): a margem é quanto sobra de cada R$ 100 vendidos. Se o custo mudar numa nota nova, o preço não muda sozinho — só a % exibida muda; para mudar o preço, edite a % aqui.'],
+  custoNota: ['Custo da nota 🔒', 'Valor que veio na NF-e mais nova, travado para conferência: ninguém altera sem querer. Para corrigir o custo usado, toque em “Destravar para alterar manualmente”, edite o custo e salve — o app guarda que foi manual e mostra a diferença para a nota. “Voltar ao custo da nota” desfaz. Nota nova atualiza o custo da nota; se o custo estiver manual, o usado não é sobrescrito e a divergência aparece aqui.'],
+  percentualMetro: ['% sobre o custo/metro', 'A mesma % jogada, mas do metro cortado: preço por metro comparado ao custo por metro (custo do rolo ÷ comprimento). Digitou a %, o preço por metro recalcula; digitou o preço por metro, a % recalcula. O preço do rolo inteiro tem a % dele, separada.'],
   precoMetro: ['Preço por metro', 'Quanto vocês cobram por 1 metro cortado. É vocês que definem; o app não inventa esse preço.'],
   custoMetro: ['Custo por metro', 'Calculado sozinho: custo do rolo ÷ comprimento. Serve para saber a margem do metro vendido.'],
   estoqueProduto: ['Estoque', 'Quantidade disponível. Produto normal é em unidades; rolo com “Vende por metro” é em metros (1 rolo de 10 m = 10).'],
@@ -225,6 +256,7 @@ function instalarAjudaContextual() {
   };
   const porRotulo = {
     pVendePorMetro: 'vendePorMetro', pComprimentoRolo: 'comprimentoRolo', pPrecoMetro: 'precoMetro',
+    pPercentualCusto: 'percentualCusto', pPercentualMetro: 'percentualMetro', pCustoNota: 'custoNota',
     pEstoque: 'estoqueProduto', pEstoqueMinimo: 'estoqueMinimo', pEstoqueIdeal: 'estoqueIdeal',
     pUnidadesPacote: 'unidadesPacote', pPrecoPacote: 'precoPacote', ajusteQtd: 'ajusteEstoque',
     carrinhoDesconto: 'descontoVenda', carrinhoPagamento: 'pagamentoVenda', carrinhoRecebido: 'recebidoVenda',
@@ -322,7 +354,9 @@ function novoUsuario(nome, email, senhaHash, papel) {
   };
 }
 function novoProduto(d) {
-  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', codigoAlternativo: d.codigoAlternativo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, parseInt(d.estoqueIdeal) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', marca: d.marca || '', ncm: d.ncm || '', cest: d.cest || '', cfop: d.cfop || '', unidadeNota: d.unidadeNota || '', observacaoNota: d.observacaoNota || '', descricao: d.descricao || '', fotos: d.fotos || [], vendePorMetro: !!d.vendePorMetro, sugestaoMetro: !!d.sugestaoMetro, comprimentoRoloMetros: Math.max(0, numeroFlexivel(d.comprimentoRoloMetros)), precoMetro: Math.max(0, numeroFlexivel(d.precoMetro)), custoMetro: Math.max(0, numeroFlexivel(d.custoMetro)) };
+  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', codigoAlternativo: d.codigoAlternativo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, parseInt(d.estoqueIdeal) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, margemMetroPct: d.margemMetroPct != null ? d.margemMetroPct : null,
+    custoNota: Math.max(0, numeroFlexivel(d.custoNota)), custoNotaFornecedor: d.custoNotaFornecedor || '', custoNotaData: d.custoNotaData || '', custoNotaNF: d.custoNotaNF || '',
+    custoManual: !!d.custoManual, custoOrigem: d.custoOrigem || (numeroFlexivel(d.custoNota) > 0 && !d.custoManual ? 'nota' : 'manual'), fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', marca: d.marca || '', ncm: d.ncm || '', cest: d.cest || '', cfop: d.cfop || '', unidadeNota: d.unidadeNota || '', observacaoNota: d.observacaoNota || '', descricao: d.descricao || '', fotos: d.fotos || [], vendePorMetro: !!d.vendePorMetro, sugestaoMetro: !!d.sugestaoMetro, comprimentoRoloMetros: Math.max(0, numeroFlexivel(d.comprimentoRoloMetros)), precoMetro: Math.max(0, numeroFlexivel(d.precoMetro)), custoMetro: Math.max(0, numeroFlexivel(d.custoMetro)) };
 }
 
 /* ---------- autenticação ---------- */
@@ -506,11 +540,17 @@ function aplicarPrecoSelecionados() {
   const pct = parseFloat(String(precoMarcadosPct).replace(',', '.'));
   if (!isFinite(pct)) return alert('Digite a porcentagem. Ex.: 10, 20, 40 ou 50.');
   const exemplos = marcados.slice(0, 3).map(p => {
-    const novo = precoMarcadosModo === 'margem' ? (p.custo || 0) * (1 + pct / 100) : (p.preco || 0) * (1 + pct / 100);
+    const base = precoMarcadosModo === 'margem' ? (p.custo || 0) : (p.preco || 0);
+    const novo = base * (1 + pct / 100);
     const metro = ehProdutoMetro(p) ? ' · metro ' + BRL(precoMetroDe(p)) + ' → ' + BRL(Math.round((precoMarcadosModo === 'margem' ? custoMetroDe(p) : precoMetroDe(p)) * (1 + pct / 100) * 100) / 100) + '/m' : '';
-    return '• ' + p.nome + ': ' + BRL(p.preco) + ' → ' + BRL(Math.round(novo * 100) / 100) + metro;
+    const baseTxt = precoMarcadosModo === 'margem'
+      ? 'base: custo ' + BRL(base) + ' + ' + pct + '%'
+      : 'base: preço atual ' + BRL(base) + ' ' + (pct >= 0 ? '+' : '−') + ' ' + Math.abs(pct) + '%';
+    return '• ' + p.nome + ': ' + BRL(p.preco) + ' → ' + BRL(Math.round(novo * 100) / 100) + ' (' + baseTxt + ')' + metro;
   }).join('\n');
-  const rotulo = precoMarcadosModo === 'margem' ? ('margem de ' + pct + '% sobre o custo') : ((pct >= 0 ? 'aumento de ' : 'desconto de ') + Math.abs(pct) + '% no preço atual');
+  const rotulo = precoMarcadosModo === 'margem'
+    ? ('definir ' + pct + '% sobre o custo (preço = custo + ' + pct + '%)')
+    : ('aumentar o preço atual em ' + pct + '% (reajuste sobre o preço de hoje, NÃO sobre o custo)');
   if (!confirm('Aplicar ' + rotulo + ' em ' + marcados.length + ' produto(s) marcados?\n' + exemplos + (marcados.length > 3 ? '\n• …e mais ' + (marcados.length - 3) : ''))) return;
   let semCusto = 0;
   marcados.forEach(p => {
@@ -525,6 +565,7 @@ function aplicarPrecoSelecionados() {
       if (ehProdutoMetro(p) && precoMetroDe(p) > 0) p.precoMetro = Math.round(precoMetroDe(p) * (1 + pct / 100) * 100) / 100;
     }
   });
+  marcados.forEach(p => { p.margemPct = percentualSobreCusto(p.preco, p.custo) == null ? null : Math.round(percentualSobreCusto(p.preco, p.custo) * 10) / 10; if (ehProdutoMetro(p)) p.margemMetroPct = percentualSobreCusto(precoMetroDe(p), custoMetroDe(p)) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(p), custoMetroDe(p)) * 10) / 10; });
   salvarDB(); renderizarCatalogo();
   alert('Preços atualizados em ' + (marcados.length - semCusto) + ' produto(s).' + (semCusto ? ' ' + semCusto + ' sem custo cadastrado ficaram como estavam (modo margem precisa do custo).' : ''));
 }
@@ -660,8 +701,8 @@ function renderizarCatalogo() {
       <div class="linha" style="flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px">
         <strong>Preço dos marcados:</strong>
         <select id="precoMarcadosModo" style="width:auto">
-          <option value="aumentar" ${precoMarcadosModo==='aumentar'?'selected':''}>Aumentar preço atual</option>
-          <option value="margem" ${precoMarcadosModo==='margem'?'selected':''}>Margem sobre o custo</option>
+          <option value="aumentar" ${precoMarcadosModo==='aumentar'?'selected':''}>Aumentar preço atual em % (reajuste)</option>
+          <option value="margem" ${precoMarcadosModo==='margem'?'selected':''}>Definir % sobre o custo (preço = custo + %)</option>
         </select>
         <input id="precoMarcadosPct" type="number" step="any" placeholder="%" value="${esc(precoMarcadosPct)}" style="width:80px">
         <span>%</span>
@@ -705,6 +746,7 @@ function renderizarCatalogo() {
         <strong>${esc(p.nome)}</strong> ${p.fotos && p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
         <div class="preco">${BRL(p.preco)}${ehProdutoMetro(p) ? ' <span class="meta">/ rolo de ' + formatarQtd(comprimentoRoloDe(p), 'm') + '</span>' : (p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>
         ${ehProdutoMetro(p) ? `<div class="meta"><strong>${precoMetroDe(p) > 0 ? BRL(precoMetroDe(p)) + ' / metro' : '⚠ falta definir o preço por metro em Editar'}</strong> · custo ${BRL(custoMetroDe(p))}/m · custo do rolo ${BRL(p.custo)}</div>` : p.sugestaoMetro ? `<div class="meta">🧻 Rolo de ${formatarQtd(comprimentoRoloDe(p), 'm')} · custo ${BRL(custoMetroDe(p))}/m · <strong>toque em Editar e defina o preço por metro</strong></div>` : ''}
+        ${numeroFlexivel(p.custo) > 0 && numeroFlexivel(p.preco) > 0 ? `<div class="meta">custo ${BRL(p.custo)} · +${formatarPercentual(percentualSobreCusto(p.preco, p.custo))} sobre o custo${ehProdutoMetro(p) && precoMetroDe(p) > 0 && custoMetroDe(p) > 0 ? ' · metro +' + formatarPercentual(percentualSobreCusto(precoMetroDe(p), custoMetroDe(p))) : ''}</div>` : ''}
         ${(p.unidadesPacote||1)>1?`<div class="meta">Pacote c/${p.unidadesPacote}: ${p.precoPacote?BRL(p.precoPacote):'—'} · custo un. ${BRL(p.custo)} · custo pacote ${BRL(p.custoPacote||p.custo*p.unidadesPacote)}</div>`:''}
         <div class="meta">${esc(p.categoria || '')}${p.marca ? ' · ' + esc(p.marca) : ''}${p.codigo ? ' · cód. barras ' + esc(p.codigo) : ''}${p.codigoAlternativo ? ' · pacote ' + esc(p.codigoAlternativo) : ''} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${estoqueTextoProduto(p)}${precisaRepor(p) ? ' ⚠ repor (mín. ' + formatarQtd(estoqueMinimoDe(p), ehProdutoMetro(p) ? 'm' : 'un.') + ')' : ''}${estoqueIdealDe(p) ? ' · ideal ' + formatarQtd(estoqueIdealDe(p), ehProdutoMetro(p) ? 'm' : 'un.') : ''}${(p.unidadesPacote||1)>1?' (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
       </div>
@@ -998,6 +1040,100 @@ function finalizarVendaCarrinho() {
   salvarDB(); renderizarVendas(); renderizarCatalogo();
   mostrarMsg($('msgFinalizarVenda'), '✅ Venda finalizada: ' + qtdItens + ' item(ns) — ' + BRL(total) + ' (' + canal + ')' + (cliente && cliente.nome ? ' para ' + cliente.nome : '') + ' · ' + pagamento + (pagamento === 'Fiado' ? ' (em aberto no relatório)' : '') + '. Estoque baixado e venda no relatório.', 'ok');
 }
+/* Sincroniza preço x % sobre o custo no formulário, sem loop:
+   - digitou a % (ou o custo, com % já definida): recalcula o preço;
+   - digitou o preço: recalcula a %;
+   - abrir o formulário: só mostra a % do preço atual, não mexe no preço;
+   - custo zero/vazio: não quebra nem inventa preço.
+   No metro: digitou a % do metro recalcula o preço/metro; preço/metro,
+   custo ou comprimento mudando só recalculam a % do metro exibida. */
+function sincronizarPercentualMetroForm(origem) {
+  const comp = numeroFlexivel(($('pComprimentoRolo') || {}).value);
+  const custoRolo = numeroFlexivel(($('pCusto') || {}).value);
+  const custoMetro = comp > 0 ? custoRolo / comp : 0;
+  const precoMetroEl = $('pPrecoMetro'), pctMetroEl = $('pPercentualMetro');
+  if (origem === 'percentualMetro') {
+    const txt = pctMetroEl ? String(pctMetroEl.value).trim() : '';
+    if (custoMetro > 0 && percentualDigitadoValido(txt) && numeroFlexivel(txt) >= -100 && precoMetroEl) {
+      precoMetroEl.value = precoPorPercentualCusto(custoMetro, numeroFlexivel(txt)).toFixed(2);
+    }
+  } else if (pctMetroEl) {
+    const pct = percentualSobreCusto(numeroFlexivel(precoMetroEl && precoMetroEl.value), custoMetro);
+    pctMetroEl.value = pct == null ? '' : formatarPercentualNumero(pct);
+  }
+  const precoMetro = numeroFlexivel(precoMetroEl && precoMetroEl.value);
+  const el = $('pMargemMetroTexto');
+  if (el) el.textContent = custoMetro > 0 && precoMetro > 0
+    ? 'Margem do metro sobre o preço/metro: ' + formatarPercentual(margemSobrePreco(precoMetro, custoMetro))
+    : 'Margem do metro sobre o preço/metro: — (informe comprimento, custo do rolo e preço por metro)';
+}
+function sincronizarPercentualForm(origem) {
+  if (origem === 'precoMetro' || origem === 'percentualMetro' || origem === 'comprimento') {
+    sincronizarPercentualMetroForm(origem);
+    return;
+  }
+  const precoEl = $('pPreco'), pctEl = $('pPercentualCusto');
+  const custo = numeroFlexivel(($('pCusto') || {}).value);
+  if (origem === 'percentual' || origem === 'custo') {
+    const txt = pctEl ? String(pctEl.value).trim() : '';
+    if (custo > 0 && percentualDigitadoValido(txt) && numeroFlexivel(txt) >= -100 && precoEl) {
+      precoEl.value = precoPorPercentualCusto(custo, numeroFlexivel(txt)).toFixed(2);
+    } else if (origem === 'custo' && pctEl && !percentualDigitadoValido(txt)) {
+      /* sem % definida ainda: mostra a % do preço atual, sem inventar preço */
+      const pct = percentualSobreCusto(numeroFlexivel(precoEl && precoEl.value), custo);
+      pctEl.value = pct == null ? '' : formatarPercentualNumero(pct);
+    }
+  } else if (pctEl) {
+    const pct = percentualSobreCusto(numeroFlexivel(precoEl && precoEl.value), custo);
+    pctEl.value = pct == null ? '' : formatarPercentualNumero(pct);
+  }
+  const preco = numeroFlexivel(precoEl && precoEl.value);
+  const el = $('pMargemTexto');
+  if (el) el.textContent = custo > 0 && preco > 0
+    ? 'Conta: custo ' + BRL(custo) + ' + ' + formatarPercentual(percentualSobreCusto(preco, custo)) + ' = ' + BRL(preco) + ' · margem sobre o preço de venda: ' + formatarPercentual(margemSobrePreco(preco, custo)) + ' (de cada R$ 100 vendidos, sobram ' + BRL(margemSobrePreco(preco, custo)) + ' antes das despesas)'
+    : 'Margem sobre o preço de venda: — (informe custo e preço)';
+  atualizarInfoCustoNotaForm();
+  sincronizarPercentualMetroForm(origem);
+}
+/* Custo da nota travado para conferência: custoNota é o valor da NF-e mais
+   nova (somente leitura, 🔒). O custo USADO (pCusto) só edita depois de
+   destravar; custo manual fica registrado (custoManual/custoOrigem) e a
+   diferença para a nota aparece na tela. Sem custo de nota, custo livre. */
+let custoNotaForm = 0, custoDestravadoForm = true;
+function atualizarInfoCustoNotaForm() {
+  const info = $('pCustoNotaInfo'), campoNota = $('pCustoNota'), custoEl = $('pCusto');
+  const btnDes = $('btnDestravarCusto'), btnVol = $('btnVoltarCustoNota');
+  if (campoNota) campoNota.value = custoNotaForm > 0 ? custoNotaForm.toFixed(2) : '';
+  if (custoEl) custoEl.disabled = custoNotaForm > 0 && !custoDestravadoForm;
+  if (btnDes) btnDes.style.display = custoNotaForm > 0 && !custoDestravadoForm ? '' : 'none';
+  if (btnVol) btnVol.style.display = custoNotaForm > 0 && custoDestravadoForm ? '' : 'none';
+  if (!info) return;
+  if (!(custoNotaForm > 0)) { info.textContent = 'Sem custo de nota registrado: custo livre para editar.'; return; }
+  const p = produtoEditandoId && usuarioAtual() ? usuarioAtual().produtos.find(x => x.id === produtoEditandoId) : null;
+  const partes = [];
+  if (p && p.custoNotaFornecedor) partes.push(p.custoNotaFornecedor);
+  if (p && p.custoNotaData) partes.push(String(p.custoNotaData).slice(0, 10).split('-').reverse().join('/'));
+  if (p && p.custoNotaNF) partes.push('NF-e ' + p.custoNotaNF);
+  const custoUsado = numeroFlexivel(custoEl && custoEl.value);
+  const dif = custoUsado - custoNotaForm;
+  info.textContent = '🔒 Custo da nota: ' + BRL(custoNotaForm) + (partes.length ? ' (' + partes.join(' · ') + ')' : '') +
+    (Math.abs(dif) > 0.004
+      ? ' · ⚠ custo usado MANUAL ' + BRL(custoUsado) + ' difere da nota em ' + (dif > 0 ? '+' : '−') + BRL(Math.abs(dif))
+      : custoDestravadoForm ? ' · destravado: editando o custo manualmente' : ' · travado para conferência');
+}
+function destravarCustoForm() {
+  custoDestravadoForm = true;
+  atualizarInfoCustoNotaForm();
+  const el = $('pCusto'); if (el && el.focus) el.focus();
+}
+function voltarCustoNotaForm() {
+  if (!(custoNotaForm > 0)) return;
+  const el = $('pCusto'); if (el) el.value = custoNotaForm.toFixed(2);
+  custoDestravadoForm = false;
+  sincronizarPercentualForm('preco'); /* preço fica; % exibida recalcula do custo da nota */
+  atualizarCamposMetroForm();
+  atualizarInfoCustoNotaForm();
+}
 function atualizarCamposMetroForm() {
   const ativo = !!($('pVendePorMetro') && $('pVendePorMetro').checked);
   const comp = numeroFlexivel(($('pComprimentoRolo') || {}).value);
@@ -1035,7 +1171,17 @@ function abrirFormProduto(id) {
   if ($('pVendePorMetro')) $('pVendePorMetro').checked = !!(p && (p.vendePorMetro || p.sugestaoMetro));
   if ($('pComprimentoRolo')) $('pComprimentoRolo').value = p && comprimentoRoloDe(p) ? comprimentoRoloDe(p) : '';
   if ($('pPrecoMetro')) $('pPrecoMetro').value = p && precoMetroDe(p) ? precoMetroDe(p) : '';
+  /* já importado antes desta versão: custo atual vira custo da nota travado p/ conferência */
+  if (p && !(numeroFlexivel(p.custoNota) > 0) && numeroFlexivel(p.custo) > 0 && (/^Importado NF-e/.test(p.descricao || '') || p.codigoFornecedor)) {
+    p.custoNota = numeroFlexivel(p.custo);
+    if (!p.custoNotaFornecedor) p.custoNotaFornecedor = p.fornecedor || '';
+    if (!p.custoManual) p.custoOrigem = 'nota';
+  }
+  custoNotaForm = p ? Math.max(0, numeroFlexivel(p.custoNota)) : 0;
+  custoDestravadoForm = !(custoNotaForm > 0) || !!(p && p.custoManual);
   atualizarCamposMetroForm();
+  sincronizarPercentualForm('abrir'); /* só mostra a % do preço atual; não altera preço */
+  atualizarInfoCustoNotaForm();
   $('pEstoque').value = p ? p.estoque : '';
   if ($('pEstoqueMinimo')) $('pEstoqueMinimo').value = p ? estoqueMinimoDe(p) : 0;
   if ($('pEstoqueIdeal')) $('pEstoqueIdeal').value = p ? estoqueIdealDe(p) : 0;
@@ -1079,7 +1225,16 @@ function salvarProduto() {
     nome, tipo: $('pTipo').value, filamento: $('pFilamento').value,
     peso: parseFloat($('pPeso').value) || 0, tempo: parseFloat($('pTempo').value) || 0,
     codigo: $('pCodigo').value.trim(), codigoAlternativo: (($('pCodigoAlternativo') || {}).value || '').trim(), categoria: $('pCategoria').value.trim() || detectarCategoria(nome),
-    preco, custo: custoForm, vendePorMetro, sugestaoMetro: false, comprimentoRoloMetros, precoMetro, custoMetro: comprimentoRoloMetros > 0 ? custoForm / comprimentoRoloMetros : 0, estoque: Math.max(0, vendePorMetro ? numeroFlexivel($('pEstoque').value) : parseInt($('pEstoque').value) || 0), estoqueMinimo: Math.max(0, numeroFlexivel(($('pEstoqueMinimo')||{}).value)), estoqueIdeal: Math.max(0, numeroFlexivel(($('pEstoqueIdeal')||{}).value)), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
+    preco, custo: custoForm,
+    margemPct: percentualSobreCusto(preco, custoForm) == null ? null : Math.round(percentualSobreCusto(preco, custoForm) * 10) / 10,
+    margemMetroPct: comprimentoRoloMetros > 0 && percentualSobreCusto(precoMetro, custoForm / comprimentoRoloMetros) != null ? Math.round(percentualSobreCusto(precoMetro, custoForm / comprimentoRoloMetros) * 10) / 10 : null,
+    custoNota: existente ? Math.max(0, numeroFlexivel(existente.custoNota)) : 0,
+    custoNotaFornecedor: existente ? (existente.custoNotaFornecedor || '') : '',
+    custoNotaData: existente ? (existente.custoNotaData || '') : '',
+    custoNotaNF: existente ? (existente.custoNotaNF || '') : '',
+    custoManual: !!(existente && numeroFlexivel(existente.custoNota) > 0 && Math.abs(custoForm - numeroFlexivel(existente.custoNota)) > 0.004),
+    custoOrigem: existente && numeroFlexivel(existente.custoNota) > 0 && Math.abs(custoForm - numeroFlexivel(existente.custoNota)) <= 0.004 ? 'nota' : 'manual',
+    vendePorMetro, sugestaoMetro: false, comprimentoRoloMetros, precoMetro, custoMetro: comprimentoRoloMetros > 0 ? custoForm / comprimentoRoloMetros : 0, estoque: Math.max(0, vendePorMetro ? numeroFlexivel($('pEstoque').value) : parseInt($('pEstoque').value) || 0), estoqueMinimo: Math.max(0, numeroFlexivel(($('pEstoqueMinimo')||{}).value)), estoqueIdeal: Math.max(0, numeroFlexivel(($('pEstoqueIdeal')||{}).value)), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
     marca: (($('pMarca') || {}).value || '').trim(), ncm: (($('pNcm') || {}).value || '').trim(),
     unidadeNota: (($('pUnidadeNota') || {}).value || '').trim(),
     codigoFornecedor: (($('pCodigoFornecedor') || {}).value || '').trim() || (existente ? (existente.codigoFornecedor || '') : ''),
@@ -1953,7 +2108,7 @@ async function importarNfe(arquivos) {
     if (vistas.has(n.chave) || (reg && reg.modo !== 'cadastro')) duplicadas.push(n);
     else { vistas.add(n.chave); n.jaCadastradaSemEstoque = !!(reg && reg.modo === 'cadastro'); notas.push(n); }
   }
-  const itens = notas.flatMap(n => n.itens.map(it => ({ ...it, chaveNota: n.chave })));
+  const itens = notas.flatMap(n => n.itens.map(it => ({ ...it, chaveNota: n.chave, numeroNota: n.numero, emissaoNota: n.emissao })));
   const avisoDup = duplicadas.length
     ? `<div class="aviso">⚠️ ${duplicadas.length === 1 ? 'Esta nota já foi importada' : duplicadas.length + ' notas já importadas'} (NF-e ${esc([...new Set(duplicadas.map(n=>n.numero))].join(', '))}) — bloqueado para não somar o estoque de novo. Se o estoque ficou multiplicado em teste, use "Zerar estoque" abaixo e importe uma única vez.</div>` : '';
   if (!itens.length) {
@@ -2057,13 +2212,25 @@ async function importarNfe(arquivos) {
         if (it.codigoFornecedor) ex.codigoFornecedor = it.codigoFornecedor;
       }
       if (ex) {
+        /* custo da nota (travado p/ conferência) sempre atualiza com a nota mais nova;
+           custo usado manual NÃO é sobrescrito — a divergência aparece no Editar */
+        const aplicarCustoNota = () => {
+          ex.custoNota = custoUn;
+          ex.custoNotaFornecedor = it.fornecedor || ex.custoNotaFornecedor || '';
+          ex.custoNotaData = it.emissaoNota || ex.custoNotaData || '';
+          ex.custoNotaNF = it.numeroNota || ex.custoNotaNF || '';
+          if (!ex.custoManual) { ex.custo = custoUn; ex.custoOrigem = 'nota'; }
+        };
         if (soCadastro) {
           /* Só cadastro: mantém estoque/preço/foto, atualiza custo/fornecedor. Sem movimentação de estoque. */
           movimentos.push({ produtoId: ex.id, qtd: 0, criado: false, custoAnterior: ex.custo, soCadastro: true });
-          ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; ex.fornecedor = it.fornecedor || ex.fornecedor;
+          aplicarCustoNota(); ex.unidadesPacote = un; ex.custoPacote = it.custo; ex.fornecedor = it.fornecedor || ex.fornecedor;
+          /* preço de venda não muda sozinho na importação: a % individual é recalculada do preço atual */
+          ex.margemPct = percentualSobreCusto(ex.preco, ex.custo) == null ? null : Math.round(percentualSobreCusto(ex.preco, ex.custo) * 10) / 10;
           if (rolo) {
             ex.comprimentoRoloMetros = rolo.comprimentoMetros;
             ex.custoMetro = it.custo / rolo.comprimentoMetros;
+            ex.margemMetroPct = percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) * 10) / 10;
             if (ehProdutoMetro(ex) || !(ex.estoque > 0)) { ex.vendePorMetro = true; ex.sugestaoMetro = false; }
             else ex.sugestaoMetro = true; /* estoque em rolos: nao muda semantica sem conferir */
           }
@@ -2077,9 +2244,12 @@ async function importarNfe(arquivos) {
           else ex.sugestaoMetro = true;
         }
         const qtdEntrada = rolo && !ehProdutoMetro(ex) ? Math.round(it.qtd) : qtd;
-        movimentos.push({ produtoId: ex.id, qtd: qtdEntrada, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtdEntrada, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote) ex.precoPacote = precoPacote; ex.preco = precoVenda; ex.categoria = detectarCategoria(it.nome); somados++; continue;
+        /* preço atual do produto existente não muda sozinho: só muda se o preço da prévia foi editado à mão (diferente do sugerido) */
+        const precoSugeridoPrevia = precoSugerido(custoUn, margemRevenda(u));
+        const precoFinal = ex.preco > 0 && Math.abs(precoVenda - precoSugeridoPrevia) < 0.005 ? ex.preco : precoVenda;
+        movimentos.push({ produtoId: ex.id, qtd: qtdEntrada, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtdEntrada, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); aplicarCustoNota(); ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote && !(ex.precoPacote > 0)) ex.precoPacote = precoPacote; ex.preco = precoFinal; ex.margemPct = percentualSobreCusto(ex.preco, ex.custo) == null ? null : Math.round(percentualSobreCusto(ex.preco, ex.custo) * 10) / 10; if (rolo) ex.margemMetroPct = percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) * 10) / 10; ex.categoria = detectarCategoria(it.nome); somados++; continue;
       }
-      const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, vendePorMetro: !!rolo, sugestaoMetro: false, comprimentoRoloMetros: rolo ? rolo.comprimentoMetros : 0, precoMetro: 0, custoMetro: rolo ? it.custo / rolo.comprimentoMetros : 0, codigoAlternativo: it.codigoAlternativo || '', marca: it.marca || '', ncm: it.ncm || '', cest: it.cest || '', cfop: it.cfop || '', unidadeNota: it.unidadeNota || '', observacaoNota: it.observacaoNota || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (rolo ? BRL(it.custo) + '/rolo de ' + formatarQtd(rolo.comprimentoMetros, 'm') + ' = ' + BRL(it.custo / rolo.comprimentoMetros) + '/m' : un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
+      const novo = novoProduto({ custoNota: custoUn, custoNotaFornecedor: it.fornecedor || '', custoNotaData: it.emissaoNota || '', custoNotaNF: it.numeroNota || '', custoManual: false, custoOrigem: 'nota', margemPct: percentualSobreCusto(precoVenda, custoUn) == null ? null : Math.round(percentualSobreCusto(precoVenda, custoUn) * 10) / 10, nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, vendePorMetro: !!rolo, sugestaoMetro: false, comprimentoRoloMetros: rolo ? rolo.comprimentoMetros : 0, precoMetro: 0, custoMetro: rolo ? it.custo / rolo.comprimentoMetros : 0, codigoAlternativo: it.codigoAlternativo || '', marca: it.marca || '', ncm: it.ncm || '', cest: it.cest || '', cfop: it.cfop || '', unidadeNota: it.unidadeNota || '', observacaoNota: it.observacaoNota || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (rolo ? BRL(it.custo) + '/rolo de ' + formatarQtd(rolo.comprimentoMetros, 'm') + ' = ' + BRL(it.custo / rolo.comprimentoMetros) + '/m' : un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
       u.produtos.push(novo);
       if (!soCadastro) registrarMovimentacaoEstoque(u, novo, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e', null, 0, qtd);
       movimentos.push({ produtoId: novo.id, qtd: soCadastro ? 0 : qtd, criado: true, soCadastro }); novos++;
@@ -2121,6 +2291,7 @@ async function importarNfe(arquivos) {
     if ($('pComprimentoRolo')) $('pComprimentoRolo').value = roloCad ? roloCad.comprimentoMetros : '';
     if ($('pPrecoMetro')) $('pPrecoMetro').value = '';
     atualizarCamposMetroForm();
+    sincronizarPercentualForm('abrir');
     if ($('pUnidadesPacote')) $('pUnidadesPacote').value = unCad;
     if ($('pPrecoPacote')) $('pPrecoPacote').value = unCad > 1 ? precoSugerido(it.custo, margemRevenda(u)).toFixed(2) : '';
     $('pDescricao').value = 'Custo NF-e ' + BRL(it.custo) + (roloCad ? '/rolo de ' + formatarQtd(roloCad.comprimentoMetros, 'm') + ' = ' + BRL(it.custo / roloCad.comprimentoMetros) + '/m' : unCad > 1 ? '/pacote c/' + unCad + ' = ' + BRL(custoUnitario(it.custo, unCad)) + '/un.' : '') + ' · cód. fornecedor ' + it.codigoFornecedor;
@@ -2162,6 +2333,7 @@ function salvarCalculoComoProduto() {
   const r = window._ultimoCalc; if (!r) return;
   abrirFormProduto(null);
   $('pPreco').value = r.preco;
+  sincronizarPercentualForm('abrir');
   $('pFilamento').value = $('calcFilamento').value;
   $('pPeso').value = $('calcPeso').value;
   $('pTempo').value = $('calcTempo').value;
@@ -4215,11 +4387,18 @@ function ligarEventos() {
   document.querySelectorAll('#abas button').forEach(b => b.onclick = () => mostrarAba(b.dataset.aba));
   $('buscaTexto').addEventListener('input', renderizarCatalogo);
   $('btnNovoProduto').onclick = () => abrirFormProduto(null);
+  if ($('btnDestravarCusto')) $('btnDestravarCusto').onclick = destravarCustoForm;
+  if ($('btnVoltarCustoNota')) $('btnVoltarCustoNota').onclick = voltarCustoNotaForm;
   $('btnCancelarProduto').onclick = () => { mostrarAba('catalogo'); renderizarCatalogo(); };
   $('btnSalvarProduto').onclick = salvarProduto;
   $('pTipo').onchange = () => { $('campos3d').style.display = $('pTipo').value === '3d' ? '' : 'none'; };
   ['pVendePorMetro', 'pComprimentoRolo', 'pPrecoMetro', 'pCusto'].forEach(id => {
     const el = $(id); if (el) { el.addEventListener('input', atualizarCamposMetroForm); el.addEventListener('change', atualizarCamposMetroForm); }
+  });
+  [['pPreco', 'preco'], ['pCusto', 'custo'], ['pPercentualCusto', 'percentual'],
+   ['pPrecoMetro', 'precoMetro'], ['pPercentualMetro', 'percentualMetro'], ['pComprimentoRolo', 'comprimento']
+  ].forEach(([id, origem]) => {
+    const el = $(id); if (el) el.addEventListener('input', () => sincronizarPercentualForm(origem));
   });
   $('btnFotoCamera').onclick = () => $('inputFotoCamera').click();
   $('btnFotoGaleria').onclick = () => $('inputFotoGaleria').click();
