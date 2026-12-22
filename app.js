@@ -50,10 +50,33 @@ let db = carregarDB();
 let sessao = null; // { usuarioId }
 try { sessao = JSON.parse(localStorage.getItem(SESSAO_KEY)); } catch (e) {}
 function usuarioAtual() { return sessao ? db.usuarios.find(u => u.id === sessao.usuarioId) : null; }
-function ehDono() { return usuarioAtual() && db.donoId === usuarioAtual().id; }
+/* Uso particular: a conta proprietária é só mnvteste@gmail.com.
+   Marco e Flávia usam essa mesma conta no dia a dia, com operadores
+   internos separados por aparelho. Flávia pode entrar com o e-mail dela
+   para consultar a conta dela, mas proprietária é só a mnvteste. */
+const EMAIL_PROPRIETARIO = 'mnvteste@gmail.com';
+function ehProprietario(u) {
+  u = u || usuarioAtual();
+  return !!(u && String(u.email || '').trim().toLowerCase() === EMAIL_PROPRIETARIO);
+}
+function normalizarProprietario() {
+  if (!db || !Array.isArray(db.usuarios)) return null;
+  let proprietario = null;
+  for (const u of db.usuarios) {
+    if (!u) continue;
+    u.email = String(u.email || '').trim().toLowerCase();
+    if (ehProprietario(u)) { u.papel = 'proprietario'; proprietario = u; }
+    else if (u.papel === 'dono' || u.papel === 'proprietario' || u.papel === 'cliente') u.papel = 'usuario';
+    else if (!u.papel) u.papel = 'usuario';
+    u.plano = 'ilimitada'; u.planoAte = null; u.planoSolicitado = null;
+  }
+  db.donoId = proprietario ? proprietario.id : null;
+  return proprietario;
+}
+function ehDono() { return ehProprietario(); } // compatibilidade interna
 function novoUsuario(nome, email, senhaHash, papel) {
   return {
-    id: uid(), nome, email: email.toLowerCase(), senhaHash, papel: papel || 'cliente', googleSub: null, provedor: senhaHash ? 'email' : 'google',
+    id: uid(), nome, email: String(email || '').trim().toLowerCase(), senhaHash, papel: String(email || '').trim().toLowerCase() === EMAIL_PROPRIETARIO ? 'proprietario' : 'usuario', googleSub: null, provedor: senhaHash ? 'email' : 'google',
     ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'ilimitada', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
     servidor: 'local', drive: { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false },
     ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, margemRevenda: 100, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
@@ -73,19 +96,8 @@ async function entrar() {
   if (!u.ativo) return mostrarMsg($('msgLogin'), 'Sua conta está bloqueada. Fale com o administrador.', 'erro');
   if (!u.senhaHash) return mostrarMsg($('msgLogin'), 'Esta conta entra pelo Google. Toque em "Entrar pelo Google" acima.', 'erro');
   if (u.senhaHash !== await sha256(senha)) return mostrarMsg($('msgLogin'), 'Senha incorreta.', 'erro');
-  u.ultimoAcesso = new Date().toISOString();
+  u.ultimoAcesso = new Date().toISOString(); normalizarProprietario();
   sessao = { usuarioId: u.id };
-  localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
-  salvarDB();
-  mostrarTelaApp();
-}
-async function criarDono() {
-  if (db.donoId) return mostrarMsg($('msgLogin'), 'A conta do dono já existe.', 'erro');
-  const nome = $('donoNome').value.trim(), email = $('donoEmail').value.trim().toLowerCase(), senha = $('donoSenha').value;
-  if (!nome || !email || senha.length < 4) return mostrarMsg($('msgLogin'), 'Preencha nome, e-mail e uma senha com pelo menos 4 caracteres.', 'erro');
-  const dono = novoUsuario(nome, email, await sha256(senha), 'dono');
-  db.usuarios.push(dono); db.donoId = dono.id;
-  sessao = { usuarioId: dono.id };
   localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
   salvarDB();
   mostrarTelaApp();
@@ -98,11 +110,11 @@ async function criarContaGratis() {
     return mostrarMsg($('msgGratis'), 'Para criar a conta, aceite os termos de uso e a privacidade.', 'erro');
   if (db.usuarios.some(u => u.email === email))
     return mostrarMsg($('msgGratis'), 'Já existe uma conta com este e-mail neste aparelho. Entre com sua senha acima.', 'erro');
-  const u = novoUsuario(nome, email, await sha256(senha), 'cliente');
+  const u = novoUsuario(nome, email, await sha256(senha));
   u.plano = 'ilimitada'; u.planoAte = null; // uso particular, sem limites
   u.termosAceitosEm = new Date().toISOString();
   u.ultimoAcesso = new Date().toISOString();
-  db.usuarios.push(u);
+  db.usuarios.push(u); normalizarProprietario();
   sessao = { usuarioId: u.id };
   localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
   salvarDB();
@@ -145,7 +157,7 @@ async function entrarComGoogle() {
         return mostrarMsg($('msgLogin'), 'Primeiro acesso: marque o aceite dos termos abaixo do botão do Google e toque em "Entrar pelo Google" de novo.', 'aviso');
       const dados = r && r.dados;
       u = novoUsuario((dados && dados.usuario && dados.usuario.nome) || g.nome, g.email,
-        (dados && dados.usuario && dados.usuario.senhaHash) || '', (dados && dados.usuario && dados.usuario.papel) || 'cliente');
+        (dados && dados.usuario && dados.usuario.senhaHash) || '', 'usuario');
       u.plano = 'ilimitada'; u.planoAte = null; // campo plano antigo é ignorado
       u.termosAceitosEm = (dados && dados.usuario && dados.usuario.termosAceitosEm) || new Date().toISOString();
       if (dados) {
@@ -159,6 +171,7 @@ async function entrarComGoogle() {
     u.googleSub = g.sub;
     if (!u.senhaHash) u.provedor = 'google';
     u.plano = 'ilimitada'; u.planoAte = null; u.planoSolicitado = null; // uso particular: sempre ilimitada
+    normalizarProprietario(); // mnvteste vira proprietária; demais não
     if (!u.termosAceitosEm) u.termosAceitosEm = new Date().toISOString();
       u.ultimoAcesso = new Date().toISOString();
     u.servidor = 'drive';
@@ -185,10 +198,10 @@ function mostrarTelaApp() {
   $('telaLogin').classList.add('escondido');
   $('telaApp').classList.remove('escondido');
   $('btnSair').classList.remove('escondido');
-  $('topoUsuario').textContent = u.nome + (ehDono() ? ' (dono)' : '');
+  normalizarProprietario();
+  $('topoUsuario').textContent = u.nome + (ehProprietario(u) ? ' (Proprietário)' : '');
   garantirOperadores(u);
   atualizarTopoOperador();
-  $('abaClientes').classList.toggle('escondido', !ehDono());
   carregarAjustesNaTela();
   mostrarAba('inicio');
   if (typeof setTimeout === 'function') setTimeout(sincronizarAoAbrir, 500);
@@ -208,7 +221,6 @@ function mostrarAba(nome) {
   if (nome === 'vendas') renderizarVendas();
   if (nome === 'catalogo') atualizarBadgeCarrinho();
   if (nome === 'precificacao' || nome === 'ajustes') { carregarAjustesNaTela(); atualizarCardImagensAjustes(); renderizarOperadores(); }
-  if (nome === 'clientes') renderizarClientes();
   if (nome === 'orcamentos') renderizarOrcamentos();
   if (nome === 'contas') renderizarContas();
   if (nome === 'nfe') { const u = usuarioAtual(); const el = $('resultadoNfe'); if (u && el) { el.innerHTML = botoesNfeHTML(u); ligarBotoesNfe(el); } }
@@ -3408,8 +3420,10 @@ function renderizarContaLogada(r) {
   const el = $('contaLogadaInfo'); if (!el) return;
   const u = usuarioAtual();
   if (!u) { el.innerHTML = '<p class="sub">Nenhuma conta logada.</p>'; return; }
+  normalizarProprietario();
   el.innerHTML = '<p><strong>Nome:</strong> ' + esc(u.nome || '—') + '<br>' +
     '<strong>E-mail:</strong> ' + esc(u.email || '—') + '<br>' +
+    '<strong>Papel:</strong> ' + (ehProprietario(u) ? 'Proprietário' : 'Usuário') + '<br>' +
     '<strong>Conta:</strong> Conta ilimitada (uso particular) — sem limite de produtos, vendas ou fotos<br>' +
     '<strong>Google Drive:</strong> ' + esc(estadoDriveTexto(u, r)) + '</p>';
 }
@@ -3456,6 +3470,7 @@ function importarBackup(arquivo) {
       if (!confirm('Restaurar o backup? Os dados atuais (produtos, vendas e ajustes) serão substituídos.')) return;
       u.produtos = dados.produtos; u.vendas = dados.vendas; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.movimentacoesEstoque = dados.movimentacoesEstoque || []; u.fechamentosCaixa = dados.fechamentosCaixa || []; u.operadores = dados.operadores || []; garantirOperadores(u); u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
       if (dados.ajustes) u.ajustes = dados.ajustes;
+      normalizarProprietario(); // papel/plano/donoId antigos não elevam outra conta
       salvarDB(); carregarAjustesNaTela(); renderizarCatalogo();
       mostrarMsg($('msgServidor'), 'Backup restaurado: ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s).', 'ok');
     } catch (e) { mostrarMsg($('msgServidor'), 'Arquivo de backup inválido.', 'erro'); }
@@ -3514,6 +3529,7 @@ window.NVDriveContexto = function () {
         if (remoto.ajustes) u.ajustes = remoto.ajustes;
         if (remoto.usuario && remoto.usuario.googleSub) u.googleSub = remoto.usuario.googleSub;
         u.plano = 'ilimitada'; u.planoAte = null; // plano antigo do Drive é ignorado
+        normalizarProprietario();
         d.baseRevision = revision; d.fileId = fileId; d.dirty = false; d.lastSyncAt = new Date().toISOString(); d.conectadoAntes = true;
         u.servidor = 'drive';
         localStorage.setItem(DB_KEY, JSON.stringify(db));
@@ -3538,7 +3554,7 @@ function atualizarStatusDrive(r) {
   const el = $('statusDrive'); if (!el) return;
   const u = usuarioAtual(); const d = u ? garantirDrive(u) : null;
   let txt;
-  if (!window.NVDrive || !NVDrive.configurado()) txt = 'Drive ainda não configurado pelo dono (falta o Client ID do Google). Seus dados seguem salvos neste aparelho.';
+  if (!window.NVDrive || !NVDrive.configurado()) txt = 'Drive ainda não configurado (falta o Client ID do Google). Seus dados seguem salvos neste aparelho.';
   else if (r && r.acao === 'erro') txt = 'Erro no Drive: ' + r.erro;
   else if (r && r.acao === 'pendente-reconectar') txt = 'Alterações pendentes: toque em Conectar Drive para enviar.';
   else if (r && r.acao === 'conflito-cancelado') txt = 'Conflito não resolvido: nada foi sobrescrito.';
@@ -3568,7 +3584,7 @@ async function recuperarContaDrive() {
     let u = db.usuarios.find(x => x.email === email);
     if (!u) {
       u = novoUsuario((dados.usuario && dados.usuario.nome) || email, email,
-        (dados.usuario && dados.usuario.senhaHash) || '', (dados.usuario && dados.usuario.papel) || 'cliente');
+        (dados.usuario && dados.usuario.senhaHash) || '', 'usuario');
       u.termosAceitosEm = (dados.usuario && dados.usuario.termosAceitosEm) || null;
       u.googleSub = (dados.usuario && dados.usuario.googleSub) || null;
       db.usuarios.push(u);
@@ -3579,6 +3595,7 @@ async function recuperarContaDrive() {
     u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
     if (dados.ajustes) u.ajustes = dados.ajustes;
     u.plano = 'ilimitada'; u.planoAte = null; // plano antigo do backup é ignorado
+    normalizarProprietario();
     const d = garantirDrive(u);
     d.baseRevision = r.revision; d.fileId = r.fileId; d.dirty = false;
     d.lastSyncAt = new Date().toISOString(); d.conectadoAntes = true; u.servidor = 'drive';
@@ -3610,47 +3627,6 @@ async function acaoDrive(opcoes, msgOk) {
   } catch (e) { atualizarStatusDrive({ acao: 'erro', erro: e.message }); mostrarMsg($('msgServidor'), e.message, 'erro'); }
 }
 
-/* ---------- painel do dono: clientes ---------- */
-function renderizarClientes() {
-  const el = $('listaClientesDono');
-  const clientes = db.usuarios.filter(u => u.papel !== 'dono');
-  const dono = db.usuarios.find(u => u.id === db.donoId);
-  el.innerHTML = (dono ? `<p class="sub">Dono: ${esc(dono.nome)} (${esc(dono.email)})</p>` : '') +
-    (clientes.length ? clientes.map(c => {
-      const totalVendas = c.vendas.reduce((s, v) => s + v.total, 0);
-      return `<div class="produto"><div class="info">
-        <strong>${esc(c.nome)}</strong> · ${esc(c.email)}<br>
-        <span class="badge ${c.ativo ? 'ativo' : 'bloqueado'}">${c.ativo ? 'Ativo' : 'Bloqueado'}</span>
-        <span class="badge">Conta ilimitada</span><div class="meta">${c.produtos.length} produto(s) · ${c.vendas.length} venda(s) · ${BRL(totalVendas)} · último acesso: ${c.ultimoAcesso ? new Date(c.ultimoAcesso).toLocaleString('pt-BR') : 'nunca'}</div>
-      </div>
-      <div class="linha">
-        <button class="btn sec peq" data-bloquear="${c.id}">${c.ativo ? 'Bloquear' : 'Liberar'}</button>
-        <button class="btn sec peq" data-senha="${c.id}">Redefinir senha</button>
-      </div></div>`;
-    }).join('') : '<p class="sub">Nenhum cliente cadastrado ainda.</p>');
-  el.querySelectorAll('[data-bloquear]').forEach(b => b.onclick = () => {
-    const c = db.usuarios.find(x => x.id === b.dataset.bloquear);
-    c.ativo = !c.ativo; salvarDB(); renderizarClientes();
-  });
-  el.querySelectorAll('[data-senha]').forEach(b => b.onclick = async () => {
-    const nova = prompt('Nova senha para o cliente:');
-    if (!nova || nova.length < 4) return alert('Senha com pelo menos 4 caracteres.');
-    const c = db.usuarios.find(x => x.id === b.dataset.senha);
-    c.senhaHash = await sha256(nova); salvarDB();
-    alert('Senha redefinida para ' + c.email + '.');
-  });
-}
-async function cadastrarCliente() {
-  const nome = $('cNome').value.trim(), email = $('cEmail').value.trim().toLowerCase(), senha = $('cSenha').value;
-  if (!nome || !email || senha.length < 4) return mostrarMsg($('msgCliente'), 'Preencha nome, e-mail e senha (mín. 4 caracteres).', 'erro');
-  if (db.usuarios.some(u => u.email === email)) return mostrarMsg($('msgCliente'), 'Já existe uma conta com este e-mail.', 'erro');
-  const c = novoUsuario(nome, email, await sha256(senha), 'cliente');
-  db.usuarios.push(c); salvarDB();
-  $('cNome').value = ''; $('cEmail').value = ''; $('cSenha').value = '';
-  mostrarMsg($('msgCliente'), 'Cliente cadastrado: ' + email + ' (conta ilimitada).', 'ok');
-  renderizarClientes();
-}
-
 /* ---------- inicialização / eventos ---------- */
 function ligarEventos() {
   ligarEventosFase1();
@@ -3663,9 +3639,6 @@ function ligarEventos() {
   const bGoogle = $('btnGoogle'); if (bGoogle) bGoogle.onclick = entrarComGoogle;
   try { if (localStorage.getItem('nvprint3d_google_aceite') && $('googleAceite')) $('googleAceite').checked = true; } catch (e) {}
   $('loginSenha').addEventListener('keydown', e => { if (e.key === 'Enter') entrar(); });
-  $('linkCriarDono').onclick = e => { e.preventDefault(); $('cardCriarDono').classList.remove('escondido'); };
-  $('btnCriarDono').onclick = criarDono;
-  $('btnCriarGratis').onclick = criarContaGratis;
   $('btnSair').onclick = sair;
   const bRec = $('btnRecuperarDrive'); if (bRec) bRec.onclick = recuperarContaDrive;
   document.querySelectorAll('#abas button').forEach(b => b.onclick = () => mostrarAba(b.dataset.aba));
@@ -3732,7 +3705,6 @@ function ligarEventos() {
     catch (e) { mostrarMsg($('msgServidor'), e.message, 'erro'); }
   };
   $('driveAuto').onchange = () => { const u = usuarioAtual(); garantirDrive(u).auto = $('driveAuto').checked; salvarDB(); atualizarStatusDrive(); };
-  $('btnCadastrarCliente').onclick = cadastrarCliente;
   const bOrcAdd = $('btnOrcAdicionarItem'); if (bOrcAdd) bOrcAdd.onclick = adicionarItemOrcamentoTemp;
   const selOrc = $('orcProduto');
   if (selOrc) selOrc.addEventListener('change', () => {
@@ -3762,6 +3734,6 @@ function ligarEventos() {
 }
 document.addEventListener('DOMContentLoaded', () => {
   ligarEventos();
-  if (db.donoId) $('cardCriarDono').classList.add('escondido');
+  normalizarProprietario();
   if (usuarioAtual()) mostrarTelaApp();
 });
