@@ -88,3 +88,35 @@ footer { text-align: center; color: var(--cinza); font-size: 12px; padding: 20px
   #areaImpressao { display: block !important; padding: 8px; }
   @page { size: A4; margin: 12mm; }
 }
+
+/* fase 1: central, estoque, receber, caixa, relatórios de decisão */
+.grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.card-pendencia { text-align: left; width: 100%; cursor: pointer; font: inherit; }
+.card-pendencia:hover { border-color: var(--teal); }
+.card-pendencia .numero { font-size: 24px; font-weight: 800; color: var(--teal); margin: 4px 0; }
+.card-pendencia.alerta .numero { color: var(--perigo); }
+.badge.pendente { background: #fef9c3; color: #854d0e; }
+.badge.entrada, .badge.devolucao { background: #dcfce7; color: #166534; }
+.badge.saida, .badge.perda { background: #fee2e2; color: #991b1b; }
+.badge.ajuste { background: #dbeafe; color: #1e40af; }
+.tabela-rolavel { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.tabela-rolavel table { min-width: 520px; }
+.grafico30 { display: flex; align-items: flex-end; gap: 2px; height: 130px; border-bottom: 2px solid var(--borda); padding-top: 8px; }
+.grafico30 .coluna { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.grafico30 .coluna .barra-dia { width: 100%; max-width: 18px; background: var(--teal); border-radius: 3px 3px 0 0; min-height: 2px; }
+.grafico30 .coluna .dia { font-size: 9px; color: var(--cinza); margin-top: 3px; }
+.delta-positivo { color: #166534; font-weight: 700; }
+.delta-negativo { color: var(--perigo); font-weight: 700; }
+.lista-simples { margin: 6px 0 6px 18px; font-size: 14px; line-height: 1.6; }
+.reposicao-impressa { font-size: 15px; line-height: 1.5; }
+.reposicao-impressa h1 { font-size: 22px; margin-bottom: 8px; }
+.reposicao-impressa table { margin: 10px 0; }
+@media (max-width: 600px) {
+  .produto { flex-wrap: wrap; }
+  .grafico30 { height: 105px; }
+}
+@media (max-width: 600px) {
+  header.topo { flex-wrap: wrap; }
+  header.topo .usuario { margin-left: 0; }
+  header.topo #btnOperadorTopo { margin-left: auto; }
+}

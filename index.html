@@ -13,6 +13,7 @@
 <header class="topo">
   <div class="logo">NV<b>Print3d</b> Comercial</div>
   <div class="usuario" id="topoUsuario"></div>
+  <button class="sair escondido" id="btnOperadorTopo" title="Operador neste aparelho — toque para trocar">👤 Operador</button>
   <button class="sair escondido" id="btnSair">Sair</button>
 </header>
 
@@ -73,16 +74,79 @@
   <!-- APP PRINCIPAL -->
   <section id="telaApp" class="escondido">
     <nav class="abas" id="abas">
-      <button data-aba="catalogo" class="ativa">Catálogo</button>
+      <button data-aba="inicio" class="ativa">Início</button>
+      <button data-aba="catalogo">Catálogo</button>
+      <button data-aba="estoque">Estoque</button>
       <button data-aba="vendas">🛒 Vendas <span id="badgeCarrinho"></span></button>
       <button data-aba="orcamentos">Orçamentos</button>
-      <button data-aba="contas">Contas a pagar</button>
+      <button data-aba="contas">Contas</button>
+      <button data-aba="caixa">Caixa</button>
       <button data-aba="precificacao">Cálculos 3D</button>
       <button data-aba="relatorio">Relatório</button>
       <button data-aba="planos">Planos</button>
       <button data-aba="ajustes">Ajustes</button>
       <button data-aba="clientes" id="abaClientes" class="escondido">Clientes</button>
     </nav>
+
+    <!-- INÍCIO / CENTRAL DE PENDÊNCIAS -->
+    <div id="aba-inicio" class="painel">
+      <h2>Início — central de pendências</h2>
+      <p class="sub">O que precisa de atenção hoje, sem procurar aba por aba. Toque num card para ir direto ao lugar certo.</p>
+      <div id="centralPendencias"></div>
+    </div>
+
+    <!-- ESTOQUE: MOVIMENTAÇÃO + REPOSIÇÃO -->
+    <div id="aba-estoque" class="painel escondido">
+      <h2>Estoque — movimentação e reposição</h2>
+      <div class="card">
+        <h2>Ajuste manual de estoque</h2>
+        <p class="sub">Entrada, saída, perda, devolução ou ajuste de contagem. Confira a prévia antes de aplicar: saída e perda nunca deixam o estoque negativo.</p>
+        <div class="grid2">
+          <div><label for="ajusteProduto">Produto</label><select id="ajusteProduto"><option value="">Selecione um produto…</option></select></div>
+          <div><label for="ajusteTipo">Tipo</label>
+            <select id="ajusteTipo">
+              <option value="entrada">Entrada</option>
+              <option value="saida">Saída</option>
+              <option value="perda">Perda / quebra / vencido</option>
+              <option value="devolucao">Devolução do cliente</option>
+              <option value="ajuste">Ajuste de contagem (+ ou −)</option>
+            </select></div>
+          <div><label for="ajusteQtd">Quantidade (unidades)</label><input id="ajusteQtd" type="number" step="1" value="1"></div>
+          <div><label for="ajusteMotivo">Motivo</label><input id="ajusteMotivo" placeholder="Ex.: contagem da prateleira, quebrou, chegou mercadoria"></div>
+        </div>
+        <p class="sub" id="ajustePrevia" style="margin-top:10px">Selecione o produto e a quantidade para ver antes → depois.</p>
+        <button class="btn" id="btnAplicarAjusteEstoque">Aplicar ajuste</button>
+        <div id="msgAjusteEstoque"></div>
+      </div>
+      <div class="card">
+        <h2>Reposição inteligente</h2>
+        <p class="sub">Sugestão transparente: se o produto tem <strong>estoque ideal</strong>, o alvo é o ideal; senão, o alvo é o maior entre o estoque mínimo e o que vendeu nos últimos 30 dias. Ajuste as quantidades antes de enviar.</p>
+        <div class="linha" style="flex-wrap:wrap;gap:8px">
+          <button class="btn sec" id="btnReposicaoWhats">Enviar lista no WhatsApp</button>
+          <button class="btn sec" id="btnReposicaoCopiar">Copiar lista</button>
+          <button class="btn sec" id="btnReposicaoImprimir">Imprimir / PDF</button>
+        </div>
+        <div id="msgReposicao"></div>
+        <div id="listaReposicao" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <h2>Histórico de movimentação</h2>
+        <p class="sub">O histórico começa a partir desta versão: vendas, importações e ajustes antigos não são inventados aqui.</p>
+        <div class="grid2">
+          <div><label for="historicoBusca">Buscar produto ou motivo</label><input id="historicoBusca" type="search" placeholder="Ex.: caneta, perda, NF-e"></div>
+          <div><label for="historicoTipo">Tipo</label>
+            <select id="historicoTipo">
+              <option value="">Todos os tipos</option>
+              <option value="entrada">Entrada</option>
+              <option value="saida">Saída</option>
+              <option value="ajuste">Ajuste</option>
+              <option value="perda">Perda</option>
+              <option value="devolucao">Devolução</option>
+            </select></div>
+        </div>
+        <div id="listaMovimentacoes" style="margin-top:10px"></div>
+      </div>
+    </div>
 
     <!-- CATÁLOGO -->
     <div id="aba-catalogo" class="painel">
@@ -130,7 +194,9 @@
             <select id="carrinhoPagamento"><option>Pix</option><option>Dinheiro</option><option>Cartão de débito</option><option>Cartão de crédito</option><option>Fiado</option><option>Outro</option></select></div>
           <div><label for="carrinhoRecebido">Valor recebido (R$, p/ troco)</label><input id="carrinhoRecebido" type="number" min="0" step="0.01" placeholder="Ex.: 100,00"></div>
         </div>
-        <p class="sub">Fiado fica em aberto no relatório até você marcar como recebido.</p>
+        <div><label for="carrinhoFiadoVencimento">Vencimento do fiado (se pagar no fiado)</label>
+        <input id="carrinhoFiadoVencimento" type="date"></div>
+        <p class="sub">Fiado fica em aberto em Contas &gt; Contas a receber, com vencimento e pagamento parcial. Sem data, vence em 30 dias.</p>
         <h2 style="margin-top:14px">Cliente (opcional)</h2>
         <p class="sub">Nome, CPF e telefone ficam só na sua conta/Drive e aparecem no relatório com CPF mascarado. Deixe em branco para venda sem cliente.</p>
         <div class="grid2">
@@ -187,8 +253,18 @@
 
     <!-- CONTAS A PAGAR -->
     <div id="aba-contas" class="painel escondido">
-      <h2>Contas a pagar</h2>
-      <p class="sub">Contas de fornecedor e outras despesas: cadastre o vencimento e marque como pago. Conta pendente vencida fica destacada em vermelho.</p>
+      <h2>Contas a pagar e a receber</h2>
+      <p class="sub">O que sai (fornecedor e despesas) e o que entra (fiado de cliente), com vencimento. Vencido fica destacado em vermelho.</p>
+      <div class="card">
+        <h2>Fluxo previsto — próximos 30 dias</h2>
+        <div id="fluxoPrevisto"></div>
+      </div>
+      <div class="card">
+        <h2>Contas a receber — fiado</h2>
+        <p class="sub">Saldo por venda, pagamento parcial com histórico e lembrete no WhatsApp. Fiado antigo sem vencimento é tratado como vencendo 30 dias depois da venda.</p>
+        <div id="resumoReceber"></div>
+        <div id="listaReceber" style="margin-top:10px"></div>
+      </div>
       <div class="card">
         <h2>Nova conta</h2>
         <div class="grid2">
@@ -236,6 +312,8 @@
           <input id="pEstoque" type="number" min="0" step="1" placeholder="5"></div>
           <div><label for="pEstoqueMinimo">Estoque mínimo (alerta repor)</label>
           <input id="pEstoqueMinimo" type="number" min="0" step="1" value="2"></div>
+          <div><label for="pEstoqueIdeal">Estoque ideal (alvo da reposição, 0 = não definido)</label>
+          <input id="pEstoqueIdeal" type="number" min="0" step="1" value="0"></div>
         </div>
         <div class="grid2">
           <div><label for="pUnidadesPacote">Unidades por pacote</label>
@@ -295,6 +373,34 @@
       </div>
     </div>
 
+    <!-- FECHAMENTO DE CAIXA -->
+    <div id="aba-caixa" class="painel escondido">
+      <h2>Fechamento de caixa do dia</h2>
+      <p class="sub">Confira o dinheiro da gaveta contra o que o app registrou. Fiado não entra no caixa: só entra quando o cliente paga. Fechar o mesmo dia de novo atualiza o fechamento, sem duplicar.</p>
+      <div class="card">
+        <div class="grid2">
+          <div><label for="caixaData">Data</label><input id="caixaData" type="date"></div>
+          <div><label for="caixaContado">Dinheiro contado na gaveta (R$)</label><input id="caixaContado" type="number" min="0" step="0.01" placeholder="0,00"></div>
+        </div>
+        <div id="resumoCaixa" style="margin-top:10px"></div>
+        <h2 style="margin-top:16px">Sangrias e despesas em dinheiro</h2>
+        <div class="grid2">
+          <div><label for="sangriaDescricao">Descrição</label><input id="sangriaDescricao" placeholder="Ex.: pagou frete, retirou para o banco"></div>
+          <div><label for="sangriaValor">Valor (R$)</label><input id="sangriaValor" type="number" min="0" step="0.01" placeholder="0,00"></div>
+        </div>
+        <button class="btn sec" id="btnAdicionarSangria">Adicionar sangria/despesa</button>
+        <div id="listaSangrias" style="margin-top:10px"></div>
+        <label for="caixaObservacao">Observação (opcional)</label>
+        <textarea id="caixaObservacao" rows="2" placeholder="Ex.: faltou troco, diferença conferida com a Flávia"></textarea>
+        <button class="btn" id="btnSalvarCaixa">Salvar fechamento</button>
+        <div id="msgCaixa"></div>
+      </div>
+      <div class="card">
+        <h2>Fechamentos salvos</h2>
+        <div id="listaFechamentos"></div>
+      </div>
+    </div>
+
     <!-- PRECIFICAÇÃO -->
     <div id="aba-precificacao" class="painel escondido">
       <h2>Cálculos 3D — precificação da impressão</h2>
@@ -345,6 +451,8 @@
         <div class="grid2">
           <div><label for="relInicio">De</label><input id="relInicio" type="date"></div>
           <div><label for="relFim">Até</label><input id="relFim" type="date"></div>
+          <div><label for="relOperador">Operador (quem vendeu)</label>
+            <select id="relOperador"><option value="">Todos os operadores</option></select></div>
         </div>
         <button class="btn" id="btnGerarRelatorio">Gerar relatório</button>
         <div id="resultadoRelatorio" style="margin-top:14px"></div>
@@ -360,8 +468,12 @@
         </div>
         <label for="vendaPagamento">Forma de pagamento</label>
         <select id="vendaPagamento"><option>Pix</option><option>Dinheiro</option><option>Cartão de débito</option><option>Cartão de crédito</option><option>Fiado</option><option>Outro</option></select>
-        <label for="vendaData">Data</label>
-        <input id="vendaData" type="date">
+        <div class="grid2">
+          <div><label for="vendaData">Data</label>
+          <input id="vendaData" type="date"></div>
+          <div><label for="vendaFiadoVencimento">Vencimento do fiado (se for fiado)</label>
+          <input id="vendaFiadoVencimento" type="date"></div>
+        </div>
         <button class="btn" id="btnRegistrarVenda">Registrar venda</button>
         <div id="msgVenda"></div>
       </div>
@@ -388,6 +500,18 @@
         <textarea id="ajCanais" rows="4" placeholder="Feira da Lua&#10;Hidrolândia&#10;Abadia&#10;Encomenda"></textarea>
         <button class="btn" id="btnSalvarAjustes">Salvar ajustes</button>
         <div id="msgAjustes"></div>
+      </div>
+
+      <div class="card">
+        <h2>Operadores deste aparelho</h2>
+        <p class="sub">Perfis internos para saber quem vendeu o quê, sem login novo e sem PIN. A conta Google continua a mesma; <strong>cada aparelho guarda seu operador</strong> (celular do Marco fica Marco, celular da Flávia fica Flávia). Toque no nome no topo para trocar rápido. Desativar não apaga o histórico.</p>
+        <div id="listaOperadores"></div>
+        <div class="grid2">
+          <div><label for="operadorNome">Novo operador</label><input id="operadorNome" placeholder="Ex.: Marco, Flávia"></div>
+          <div><label for="operadorCor">Cor</label><input id="operadorCor" type="color" value="#0d9488"></div>
+        </div>
+        <button class="btn sec" id="btnAdicionarOperador">Adicionar operador</button>
+        <div id="msgOperador"></div>
       </div>
 
       <div class="card">

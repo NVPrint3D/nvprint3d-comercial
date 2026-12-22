@@ -57,11 +57,11 @@ function novoUsuario(nome, email, senhaHash, papel) {
     ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'gratis', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
     servidor: 'local', drive: { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false },
     ajustes: { pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, margemRevenda: 100, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
-    produtos: [], vendas: [], carrinho: [], orcamentos: [], contasPagar: [], nfeImportadas: [], ultimaImportacaoNfe: null
+    produtos: [], vendas: [], carrinho: [], orcamentos: [], contasPagar: [], movimentacoesEstoque: [], fechamentosCaixa: [], operadores: [{ id: 'op-marco', nome: 'Marco', cor: '#0d9488', ativo: true, criadoEm: hojeISO() }, { id: 'op-flavia', nome: 'Flávia', cor: '#db2777', ativo: true, criadoEm: hojeISO() }], nfeImportadas: [], ultimaImportacaoNfe: null
   };
 }
 function novoProduto(d) {
-  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
+  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, parseInt(d.estoqueIdeal) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', descricao: d.descricao || '', fotos: d.fotos || [] };
 }
 
 /* ---------- autenticação ---------- */
@@ -150,7 +150,7 @@ async function entrarComGoogle() {
       u.plano = (dados && dados.plano) || 'gratis'; u.planoAte = (dados && dados.planoAte) || null;
       u.termosAceitosEm = (dados && dados.usuario && dados.usuario.termosAceitosEm) || new Date().toISOString();
       if (dados) {
-        u.produtos = dados.produtos || []; u.vendas = dados.vendas || []; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || [];
+        u.produtos = dados.produtos || []; u.vendas = dados.vendas || []; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.movimentacoesEstoque = dados.movimentacoesEstoque || []; u.fechamentosCaixa = dados.fechamentosCaixa || []; u.operadores = dados.operadores || []; garantirOperadores(u);
         if (dados.ajustes) u.ajustes = dados.ajustes;
         const d = garantirDrive(u);
         d.baseRevision = r.revision; d.fileId = r.fileId; d.dirty = false; d.lastSyncAt = new Date().toISOString();
@@ -189,10 +189,12 @@ function mostrarTelaApp() {
   $('telaApp').classList.remove('escondido');
   $('btnSair').classList.remove('escondido');
   $('topoUsuario').textContent = u.nome + (ehDono() ? ' (dono)' : '');
+  garantirOperadores(u);
+  atualizarTopoOperador();
   $('abaClientes').classList.toggle('escondido', !ehDono());
   $('cardPagamento').style.display = ehDono() ? '' : 'none';
   carregarAjustesNaTela();
-  mostrarAba('catalogo');
+  mostrarAba('inicio');
   if (typeof setTimeout === 'function') setTimeout(sincronizarAoAbrir, 500);
   renderizarCatalogo();
 }
@@ -203,10 +205,13 @@ function mostrarAba(nome) {
   document.querySelectorAll('#telaApp .painel').forEach(p => p.classList.add('escondido'));
   const painel = $('aba-' + nome);
   if (painel) painel.classList.remove('escondido');
+  if (nome === 'inicio') renderizarInicio();
+  if (nome === 'estoque') renderizarEstoque();
+  if (nome === 'caixa') renderizarCaixa();
   if (nome === 'relatorio') renderizarRelatorio();
   if (nome === 'vendas') renderizarVendas();
   if (nome === 'catalogo') atualizarBadgeCarrinho();
-  if (nome === 'precificacao' || nome === 'ajustes') { carregarAjustesNaTela(); atualizarCardImagensAjustes(); }
+  if (nome === 'precificacao' || nome === 'ajustes') { carregarAjustesNaTela(); atualizarCardImagensAjustes(); renderizarOperadores(); }
   if (nome === 'planos') renderizarPlanos();
   if (nome === 'clientes') renderizarClientes();
   if (nome === 'orcamentos') renderizarOrcamentos();
@@ -279,6 +284,7 @@ function excluirSelecionados() {
   const nomes = marcados.slice(0, 5).map(p => '• ' + p.nome).join('\n');
   if (!confirm('Excluir ' + marcados.length + ' produto(s) marcados?\n' + nomes + (marcados.length > 5 ? '\n• …e mais ' + (marcados.length - 5) : '') + '\n\nIsso não apaga vendas já registradas.')) return;
   const ids = new Set(marcados.map(p => p.id));
+  marcados.forEach(p => registrarMovimentacaoEstoque(u, p, -(p.estoque || 0), 'ajuste', 'Produto excluído do catálogo', 'exclusão de produto', null, p.estoque || 0, 0));
   u.produtos = u.produtos.filter(p => !ids.has(p.id));
   produtosSelecionados.clear();
   salvarDB(); renderizarCatalogo();
@@ -330,8 +336,7 @@ function imgAmpliavel(p) {
   return f ? `<img src="${urlFotoSegura(f)}" alt="" class="img-ampliavel" data-ampliar="${esc(p.nome)}" title="Toque para ver maior">`
            : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>';
 }
-/* Estoque mínimo (padrão dos gerenciadores: Bling/Conta Azul/Kyte avisam
-   antes de faltar). Produto antigo sem o campo usa 2 como mínimo. */
+/* Estoque mínimo: alerta antes de faltar. Sem o campo, mínimo é 0. */
 function estoqueMinimoDe(p) { return p.estoqueMinimo != null ? Math.max(0, parseInt(p.estoqueMinimo) || 0) : 0; }
 function precisaRepor(p) { const m = estoqueMinimoDe(p); return m > 0 && (p.estoque || 0) <= m; }
 /* valor do estoque sempre por UNIDADE: se preco/custo ainda for do pacote
@@ -357,7 +362,9 @@ function converterPacotesAutomatico(u) {
     p.unidadesPacote = un;
     p.custoPacote = custoPacote;
     p.custo = custoUnitario(custoPacote, un);
-    p.estoque = (p.estoque || 0) * un;
+    const estoqueAntesConv = p.estoque || 0;
+    p.estoque = estoqueAntesConv * un;
+    registrarMovimentacaoEstoque(u, p, p.estoque - estoqueAntesConv, 'ajuste', 'Conversão de pacote para unidade (c/' + un + ')', 'conversão automática', null, estoqueAntesConv, p.estoque);
     p.precoPacote = precoPacote > 0 ? precoPacote : precoSugerido(custoPacote, p.margemPct != null ? p.margemPct : margemRevenda(u));
     p.preco = precoPacote > 0 ? Math.round((precoPacote / un) * 100) / 100 : precoSugerido(p.custo, p.margemPct != null ? p.margemPct : margemRevenda(u));
     p.categoria = detectarCategoria(p.nome);
@@ -447,7 +454,7 @@ function renderizarCatalogo() {
         <strong>${esc(p.nome)}</strong> ${p.fotos && p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
         <div class="preco">${BRL(p.preco)}${(p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>
         ${(p.unidadesPacote||1)>1?`<div class="meta">Pacote c/${p.unidadesPacote}: ${p.precoPacote?BRL(p.precoPacote):'—'} · custo un. ${BRL(p.custo)} · custo pacote ${BRL(p.custoPacote||p.custo*p.unidadesPacote)}</div>`:''}
-        <div class="meta">${esc(p.categoria || '')} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${p.estoque}${precisaRepor(p) ? ' ⚠ repor (mín. ' + estoqueMinimoDe(p) + ')' : ''}${(p.unidadesPacote||1)>1?' un. (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
+        <div class="meta">${esc(p.categoria || '')} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${p.estoque}${precisaRepor(p) ? ' ⚠ repor (mín. ' + estoqueMinimoDe(p) + ')' : ''}${estoqueIdealDe(p) ? ' · ideal ' + estoqueIdealDe(p) : ''}${(p.unidadesPacote||1)>1?' un. (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
       </div>
       <div class="linha">
         <button class="btn peq" data-vender="${p.id}">🛒 Vender</button>
@@ -473,6 +480,8 @@ function renderizarCatalogo() {
   });
   el.querySelectorAll('[data-excluir]').forEach(b => b.onclick = () => {
     if (!confirm('Excluir este produto?')) return;
+    const excluido = u.produtos.find(p => p.id === b.dataset.excluir);
+    if (excluido) registrarMovimentacaoEstoque(u, excluido, -(excluido.estoque || 0), 'ajuste', 'Produto excluído do catálogo', 'exclusão de produto', null, excluido.estoque || 0, 0);
     u.produtos = u.produtos.filter(p => p.id !== b.dataset.excluir);
     produtosSelecionados.delete(b.dataset.excluir);
     salvarDB(); renderizarCatalogo();
@@ -580,6 +589,7 @@ function renderizarVendas() {
   const canais = $('listaCanais'); if (canais) canais.innerHTML = u.ajustes.canais.map(c => `<option value="${esc(c)}">`).join('');
   const lc = $('listaClientes'); if (lc) lc.innerHTML = [...new Set(u.vendas.map(v => v.cliente && v.cliente.nome).filter(Boolean))].map(n => `<option value="${esc(n)}">`).join('');
   if ($('carrinhoData') && !$('carrinhoData').value) $('carrinhoData').value = hojeISO();
+  if ($('carrinhoFiadoVencimento') && !$('carrinhoFiadoVencimento').value) $('carrinhoFiadoVencimento').value = somarDiasISO($('carrinhoData') ? $('carrinhoData').value : hojeISO(), 30);
   if ($('carrinhoCanal') && !$('carrinhoCanal').value) $('carrinhoCanal').value = u.ajustes.canais[0] || 'Feira da Lua';
   const carrinho = carrinhoDe(u);
   const el = $('listaCarrinho'); if (!el) return;
@@ -677,14 +687,25 @@ function finalizarVendaCarrinho() {
       tipo: item.tipo, qtdItens: item.qtd, quantidade: unidadesDoItem(p, item),
       precoUnit: preco, custoUnit: custoUnitarioEstoque(p), total: Math.round(preco * item.qtd * 100) / 100 };
   });
-  itens.forEach(it => { const p = u.produtos.find(x => x.id === it.produtoId); p.estoque -= it.quantidade; });
+  const vendaId = uid();
+  const origemVenda = origemProximaVenda || 'venda';
+  origemProximaVenda = null;
+  Object.entries(porProduto).forEach(([produtoId, qtd]) => {
+    const p = u.produtos.find(x => x.id === produtoId);
+    alterarEstoque(u, p, -qtd, 'saida', origemVenda === 'orçamento convertido' ? 'Venda de orçamento convertido' : 'Venda finalizada', origemVenda, vendaId);
+  });
   const qtdItens = itens.reduce((s, i) => s + i.qtdItens, 0);
-  u.vendas.push({ id: uid(), nome: 'Carrinho · ' + qtdItens + ' item(ns)', quantidade: itens.reduce((s, i) => s + i.quantidade, 0),
-    precoUnit: qtdItens ? total / qtdItens : total, subtotal, desconto, total, canal, data, itens, cliente, pagamento, recebido: pagamento !== 'Fiado' });
+  const fiadoVencimento = pagamento === 'Fiado'
+    ? ((($('carrinhoFiadoVencimento') || {}).value || '').match(/^\d{4}-\d{2}-\d{2}$/) ? $('carrinhoFiadoVencimento').value : somarDiasISO(data, 30))
+    : null;
+  u.vendas.push({ id: vendaId, nome: 'Carrinho · ' + qtdItens + ' item(ns)', quantidade: itens.reduce((s, i) => s + i.quantidade, 0),
+    precoUnit: qtdItens ? total / qtdItens : total, subtotal, desconto, total, canal, data, itens, cliente, pagamento, recebido: pagamento !== 'Fiado',
+    fiadoVencimento, pagamentosFiado: [], ...carimboOperador(u) });
   u.carrinho = [];
   if ($('carrinhoDesconto')) $('carrinhoDesconto').value = '';
   if ($('carrinhoRecebido')) $('carrinhoRecebido').value = '';
   ['clienteNome','clienteCpf','clienteTelefone'].forEach(id => { if ($(id)) $(id).value = ''; });
+  if ($('carrinhoFiadoVencimento')) $('carrinhoFiadoVencimento').value = somarDiasISO(hojeISO(), 30);
   salvarDB(); renderizarVendas(); renderizarCatalogo();
   mostrarMsg($('msgFinalizarVenda'), '✅ Venda finalizada: ' + qtdItens + ' item(ns) — ' + BRL(total) + ' (' + canal + ')' + (cliente && cliente.nome ? ' para ' + cliente.nome : '') + ' · ' + pagamento + (pagamento === 'Fiado' ? ' (em aberto no relatório)' : '') + '. Estoque baixado e venda no relatório.', 'ok');
 }
@@ -703,6 +724,7 @@ function abrirFormProduto(id) {
   $('pPreco').value = p ? p.preco : '';
   $('pEstoque').value = p ? p.estoque : '';
   if ($('pEstoqueMinimo')) $('pEstoqueMinimo').value = p ? estoqueMinimoDe(p) : 0;
+  if ($('pEstoqueIdeal')) $('pEstoqueIdeal').value = p ? estoqueIdealDe(p) : 0;
   if ($('pUnidadesPacote')) $('pUnidadesPacote').value = p ? (p.unidadesPacote || 1) : 1;
   if ($('pPrecoPacote')) $('pPrecoPacote').value = p ? (p.precoPacote || '') : '';
   $('pFornecedor').value = p ? p.fornecedor : '';
@@ -741,14 +763,18 @@ function salvarProduto() {
     nome, tipo: $('pTipo').value, filamento: $('pFilamento').value,
     peso: parseFloat($('pPeso').value) || 0, tempo: parseFloat($('pTempo').value) || 0,
     codigo: $('pCodigo').value.trim(), categoria: $('pCategoria').value.trim() || detectarCategoria(nome),
-    preco, estoque: parseInt($('pEstoque').value) || 0, estoqueMinimo: Math.max(0, parseInt(($('pEstoqueMinimo')||{}).value) || 0), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
+    preco, estoque: Math.max(0, parseInt($('pEstoque').value) || 0), estoqueMinimo: Math.max(0, parseInt(($('pEstoqueMinimo')||{}).value) || 0), estoqueIdeal: Math.max(0, parseInt(($('pEstoqueIdeal')||{}).value) || 0), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
     descricao: $('pDescricao').value.trim(), fotos: [...fotosTemporarias], pacoteManual: true, pacoteConvertido: true
   };
   if (produtoEditandoId) {
     const p = existente;
+    const estoqueAntes = p.estoque || 0;
     Object.assign(p, dados);
+    registrarMovimentacaoEstoque(u, p, (p.estoque || 0) - estoqueAntes, 'ajuste', 'Edição manual no cadastro do produto', 'cadastro/edição', null, estoqueAntes, p.estoque || 0);
   } else {
-    u.produtos.push(novoProduto(dados));
+    const novo = novoProduto(dados);
+    u.produtos.push(novo);
+    registrarMovimentacaoEstoque(u, novo, novo.estoque || 0, 'entrada', 'Estoque inicial no cadastro do produto', 'cadastro/edição', null, 0, novo.estoque || 0);
   }
   salvarDB(); mostrarAba('catalogo'); renderizarCatalogo();
 }
@@ -1382,8 +1408,13 @@ function desfazerUltimaImportacaoNfe(el) {
   for (const m of [...ult.movimentos].reverse()) {
     const prod = u.produtos.find(x => x.id === m.produtoId);
     if (!prod) continue;
-    if (m.criado && !u.vendas.some(v => v.produtoId === prod.id)) { u.produtos = u.produtos.filter(x => x.id !== prod.id); removidos++; }
-    else { prod.estoque = Math.max(0, (prod.estoque || 0) - m.qtd); if (m.custoAnterior != null) prod.custo = m.custoAnterior; ajustados++; }
+    if (m.criado && !u.vendas.some(v => v.produtoId === prod.id || (Array.isArray(v.itens) && v.itens.some(it => it.produtoId === prod.id)))) {
+      registrarMovimentacaoEstoque(u, prod, -(prod.estoque || 0), 'ajuste', 'Desfazer importação de NF-e (produto removido)', 'desfazer NF-e', null, prod.estoque || 0, 0);
+      u.produtos = u.produtos.filter(x => x.id !== prod.id); removidos++;
+    } else {
+      alterarEstoque(u, prod, -Math.min(m.qtd, prod.estoque || 0), 'ajuste', 'Desfazer importação de NF-e', 'desfazer NF-e');
+      if (m.custoAnterior != null) prod.custo = m.custoAnterior; ajustados++;
+    }
   }
   const chaves = new Set(ult.notas.map(n => n.chave));
   u.nfeImportadas = u.nfeImportadas.filter(n => !chaves.has(n.chave));
@@ -1397,7 +1428,7 @@ function zerarEstoqueImportadoNfe(el) {
   const importados = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e'));
   if (!importados.length) return;
   if (!confirm('Zerar o estoque de ' + importados.length + ' produto(s) importados de NF-e? Use só para limpar teste duplicado. Depois importe a nota uma única vez para somar o estoque certo.')) return;
-  importados.forEach(x => { x.estoque = 0; });
+  importados.forEach(x => alterarEstoque(u, x, -(x.estoque || 0), 'ajuste', 'Zerar estoque dos importados de NF-e (limpeza de teste)', 'zerar NF-e'));
   salvarDB(); renderizarCatalogo();
   el.innerHTML = `<div class="ok">Estoque zerado em ${importados.length} produto(s) importados. Agora selecione o XML da nota e importe uma única vez.</div>` + botoesNfeHTML(u);
   ligarBotoesNfe(el);
@@ -1410,7 +1441,9 @@ function converterPacotesImportados(el) {
   alvos.forEach(x => {
     const un = detectarUnidadesPacote(x.nome);
     x.unidadesPacote = un; x.custoPacote = x.custo; x.custo = custoUnitario(x.custoPacote, un);
-    x.estoque = (x.estoque || 0) * un;
+    const antesConv = x.estoque || 0;
+    x.estoque = antesConv * un;
+    registrarMovimentacaoEstoque(u, x, x.estoque - antesConv, 'ajuste', 'Conversão de pacote para unidade (c/' + un + ')', 'conversão NF-e', null, antesConv, x.estoque);
     const pct = x.margemPct != null ? x.margemPct : margemRevenda(u);
     x.preco = precoSugerido(x.custo, pct); x.precoPacote = precoSugerido(x.custoPacote, pct);
     x.categoria = detectarCategoria(x.nome); x.pacoteConvertido = true;
@@ -1486,10 +1519,10 @@ async function importarNfe(arquivos) {
       const precoPacote = un > 1 ? precoSugerido(it.custo, margemRevenda(u)) : 0;
       const ex = u.produtos.find(x => x.codigo && it.codigo && x.codigo === it.codigo)
         || (!it.codigo ? u.produtos.find(x => (x.nome || '').trim().toUpperCase() === (it.nome || '').trim().toUpperCase() && (x.fornecedor || '') === (it.fornecedor || '')) : null);
-      if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); ex.estoque += qtd; ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote) ex.precoPacote = precoPacote; ex.preco = precoVenda; ex.categoria = detectarCategoria(it.nome); somados++; continue; }
+      if (ex) { movimentos.push({ produtoId: ex.id, qtd, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); ex.custo = custoUn; ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote) ex.precoPacote = precoPacote; ex.preco = precoVenda; ex.categoria = detectarCategoria(it.nome); somados++; continue; }
       if (u.produtos.length >= limiteProdutos(u)) { barrados++; continue; }
       const novo = novoProduto({ nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
-      u.produtos.push(novo); movimentos.push({ produtoId: novo.id, qtd, criado: true }); novos++;
+      u.produtos.push(novo); registrarMovimentacaoEstoque(u, novo, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e', null, 0, qtd); movimentos.push({ produtoId: novo.id, qtd, criado: true }); novos++;
     }
     const registro = notasValidas.map(n => ({ chave: n.chave, numero: n.numero, fornecedor: n.fornecedor, total: n.total, em: new Date().toISOString() }));
     u.nfeImportadas.push(...registro);
@@ -1559,6 +1592,7 @@ function renderizarRelatorio() {
   $('listaCanais').innerHTML = u.ajustes.canais.map(c => `<option value="${esc(c)}">`).join('');
   if (!$('relInicio').value) { const d = new Date(); $('relInicio').value = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); $('relFim').value = hojeISO(); }
   if (!$('vendaData').value) $('vendaData').value = hojeISO();
+  if ($('vendaFiadoVencimento') && !$('vendaFiadoVencimento').value) $('vendaFiadoVencimento').value = somarDiasISO(hojeISO(), 30);
   gerarRelatorio();
   renderizarPainel(u);
   $('listaVendas').innerHTML = u.vendas.length ? u.vendas.slice().reverse().map(v => `
@@ -1566,35 +1600,66 @@ function renderizarRelatorio() {
       ${Array.isArray(v.itens) ? v.itens.map(it => `<div class="meta">• ${esc(it.nome)} × ${it.qtdItens} — ${BRL(it.total)}</div>`).join('') : ''}
       ${v.desconto ? `<div class="meta">Desconto: − ${BRL(v.desconto)}</div>` : ''}
       ${v.cliente && (v.cliente.nome || v.cliente.cpf || v.cliente.telefone) ? `<div class="meta">Cliente: ${esc(v.cliente.nome || '—')}${v.cliente.cpf ? ' · CPF ' + mascararCpf(v.cliente.cpf) : ''}${v.cliente.telefone ? ' · ' + esc(v.cliente.telefone) : ''}</div>` : ''}
-      <div class="meta">${esc(v.canal)} · ${v.data}${v.pagamento ? ' · ' + esc(v.pagamento) : ''}${v.pagamento === 'Fiado' && !v.recebido ? ' · <strong class="estoque-baixo">fiado em aberto</strong>' : ''}</div></div>
+      <div class="meta">${esc(v.canal)} · ${v.data}${v.pagamento ? ' · ' + esc(v.pagamento) : ''} · vendeu: ${esc(nomeOperadorRegistro(v))}${v.pagamento === 'Fiado' ? (saldoFiado(v) > 0 ? ' · <strong class="estoque-baixo">fiado em aberto ' + BRL(saldoFiado(v)) + ' · vence ' + formatarDataBR(vencimentoFiado(v)) + (fiadoVencido(v) ? ' ⚠ vencido' : '') + '</strong>' : ' · fiado recebido') : ''}${Array.isArray(v.pagamentosFiado) && v.pagamentosFiado.length ? v.pagamentosFiado.map(pg => '<div class="meta">Pagamento fiado: ' + BRL(pg.valor) + ' em ' + formatarDataBR(pg.data) + ' (' + esc(pg.formaPagamento || 'Pix') + ')</div>').join('') : ''}</div></div>
       <div class="preco">${BRL(v.total)}</div>
       <div class="linha" style="flex-wrap:wrap;gap:4px">
-        ${v.pagamento === 'Fiado' && !v.recebido ? `<button class="btn peq" data-receber-venda="${v.id}">Marcar recebido</button>` : ''}
+        ${v.pagamento === 'Fiado' && saldoFiado(v) > 0 ? `<button class="btn peq" data-receber-venda="${v.id}">Marcar recebido</button><button class="btn sec peq" data-receber-parcial="${v.id}">Receber parcial</button>${v.cliente && v.cliente.telefone ? `<button class="btn sec peq" data-lembrete-fiado="${v.id}">Lembrete WhatsApp</button>` : ''}` : ''}
         ${v.cliente && v.cliente.telefone ? `<button class="btn sec peq" data-comprovante="${v.id}">Comprovante WhatsApp</button>` : ''}
         <button class="btn sec peq" data-excluir-venda="${v.id}">Excluir</button>
       </div></div>`).join('')
     : '<p class="sub">Nenhuma venda registrada.</p>';
   document.querySelectorAll('[data-receber-venda]').forEach(b => b.onclick = () => {
     const v = u.vendas.find(x => x.id === b.dataset.receberVenda);
-    if (v && confirm('Marcar o fiado de ' + BRL(v.total) + (v.cliente && v.cliente.nome ? ' de ' + v.cliente.nome : '') + ' como recebido?')) { v.recebido = true; v.recebidoEm = hojeISO(); salvarDB(); renderizarRelatorio(); }
+    if (v && confirm('Marcar o saldo do fiado de ' + BRL(saldoFiado(v)) + (v.cliente && v.cliente.nome ? ' de ' + v.cliente.nome : '') + ' como recebido?')) {
+      const r = registrarPagamentoFiado(v.id, { valor: saldoFiado(v), data: hojeISO(), formaPagamento: 'Pix' });
+      if (r.erro) alert(r.erro); else renderizarRelatorio();
+    }
+  });
+  document.querySelectorAll('[data-receber-parcial]').forEach(b => b.onclick = () => { mostrarAba('contas'); });
+  document.querySelectorAll('[data-lembrete-fiado]').forEach(b => b.onclick = () => {
+    const v = u.vendas.find(x => x.id === b.dataset.lembreteFiado);
+    if (v) window.open(linkLembreteFiado(v), '_blank');
   });
   document.querySelectorAll('[data-comprovante]').forEach(b => b.onclick = () => {
     const v = u.vendas.find(x => x.id === b.dataset.comprovante);
     if (v) window.open(linkComprovanteWhatsApp(v), '_blank');
   });
   document.querySelectorAll('[data-excluir-venda]').forEach(b => b.onclick = () => {
-    const v = u.vendas.find(x => x.id === b.dataset.excluirVenda);
-    if (v) {
-      if (Array.isArray(v.itens)) v.itens.forEach(it => { const p = u.produtos.find(x => x.id === it.produtoId); if (p) p.estoque += it.quantidade; });
-      else { const p = u.produtos.find(x => x.id === v.produtoId); if (p) p.estoque += v.quantidade; }
-      u.vendas = u.vendas.filter(x => x.id !== v.id); salvarDB(); renderizarRelatorio();
-    }
+    if (excluirVenda(b.dataset.excluirVenda)) renderizarRelatorio();
   });
+}
+function excluirVenda(id) {
+  const u = usuarioAtual(); if (!u) return false;
+  const v = u.vendas.find(x => x.id === id);
+  if (!v) return false;
+  if (!confirm('Excluir esta venda de ' + BRL(v.total) + '? O estoque dos itens volta e a devolução fica registrada no histórico.')) return false;
+  const devolver = {};
+  if (Array.isArray(v.itens)) v.itens.forEach(it => { if (it.produtoId) devolver[it.produtoId] = (devolver[it.produtoId] || 0) + (it.quantidade || 0); });
+  else if (v.produtoId) devolver[v.produtoId] = v.quantidade || 0;
+  Object.entries(devolver).forEach(([produtoId, qtd]) => {
+    const p = u.produtos.find(x => x.id === produtoId);
+    if (p && qtd) alterarEstoque(u, p, qtd, 'devolucao', 'Exclusão de venda (estoque devolvido)', 'exclusão de venda', v.id);
+  });
+  u.vendas = u.vendas.filter(x => x.id !== v.id);
+  salvarDB();
+  return true;
 }
 function gerarRelatorio() {
   const u = usuarioAtual();
   const ini = $('relInicio').value, fim = $('relFim').value;
-  const vendas = u.vendas.filter(v => v.data >= ini && v.data <= fim);
+  const selOp = $('relOperador');
+  if (selOp) {
+    const anterior = selOp.value;
+    selOp.innerHTML = '<option value="">Todos os operadores</option>' +
+      garantirOperadores(u).map(o => '<option value="' + esc(o.id) + '">' + esc(o.nome) + (o.ativo === false ? ' (desativado)' : '') + '</option>').join('') +
+      '<option value="nao-identificado">Não identificado (registros antigos)</option>';
+    selOp.value = [...(selOp.options || [])].some(o => o.value === anterior) ? anterior : (anterior || '');
+  }
+  const filtroOperador = selOp ? selOp.value : '';
+  const vendasPeriodo = u.vendas.filter(v => v.data >= ini && v.data <= fim);
+  const vendas = filtroOperador
+    ? vendasPeriodo.filter(v => filtroOperador === 'nao-identificado' ? !v.operadorId : v.operadorId === filtroOperador)
+    : vendasPeriodo;
   const total = vendas.reduce((s, v) => s + v.total, 0);
   const porCanal = {};
   vendas.forEach(v => { porCanal[v.canal] = (porCanal[v.canal] || 0) + v.total; });
@@ -1608,26 +1673,33 @@ function gerarRelatorio() {
     <p><strong>Lucro estimado no período: ${BRL(lucro.lucro)}</strong> (receita ${BRL(lucro.receita)} − custo ${BRL(lucro.custo)}${lucro.receita ? ' · margem ' + String(lucro.margemPct).replace('.', ',') + '%' : ''})${lucro.itensSemCusto ? '<br><span class="estoque-baixo">⚠ ' + lucro.itensSemCusto + ' item(ns) sem custo cadastrado entraram com custo R$ 0 — o lucro real pode ser menor. Cadastre o custo no produto para o cálculo ficar certo.</span>' : ''}</p>
     ${Object.entries(porCanal).map(([c, v]) => `<div>${esc(c)} — ${BRL(v)}</div><div class="barra"><div style="width:${Math.round(v / max * 100)}%"></div></div>`).join('') || '<p class="sub">Sem vendas no período.</p>'}
     ${Object.keys(porPagamento).length ? '<h3>Por forma de pagamento</h3>' + Object.entries(porPagamento).sort((a,b)=>b[1]-a[1]).map(([k, v]) => `<div>${esc(k)} — ${BRL(v)}</div>`).join('') : ''}
-    ${top.length ? '<h3>Produtos que mais venderam no período</h3>' + top.map((t, i) => `<div>${i + 1}. ${esc(t.nome)} — ${t.quantidade} un. · ${BRL(t.total)}</div>`).join('') : ''}`;
+    ${top.length ? '<h3>Produtos que mais venderam no período</h3>' + top.map((t, i) => `<div>${i + 1}. ${esc(t.nome)} — ${t.quantidade} un. · ${BRL(t.total)}</div>`).join('') : ''}
+    ${(() => { const porOp = vendasPorOperador(u, vendasPeriodo); return porOp.length ? '<h3>Vendas por operador (período, sem filtro)</h3><div class="tabela-rolavel"><table><tr><th>Operador</th><th>Nº de vendas</th><th>Total</th></tr>' + porOp.map(o => '<tr><td>' + esc(o.nome) + '</td><td>' + o.vendas + '</td><td>' + BRL(o.total) + '</td></tr>').join('') + '</table></div>' : ''; })()}
+    ${relatorioDecisaoHTML(u, ini, fim, vendas)}`;
 }
 function registrarVenda() {
   const u = usuarioAtual();
   const p = u.produtos.find(x => x.id === $('vendaProduto').value);
   if (!p) return mostrarMsg($('msgVenda'), 'Cadastre um produto primeiro.', 'erro');
-  const qtd = parseInt($('vendaQtd').value) || 1;
+  const qtd = parseInt($('vendaQtd').value) || 0;
+  if (!(qtd > 0)) return mostrarMsg($('msgVenda'), 'Informe uma quantidade maior que zero.', 'erro');
   if (qtd > p.estoque) return mostrarMsg($('msgVenda'), 'Quantidade maior que o estoque (' + p.estoque + ').', 'erro');
   const erroLimite = erroLimiteVendas(u, $('vendaData').value || hojeISO());
   if (erroLimite) return mostrarMsg($('msgVenda'), erroLimite, 'erro');
   const canal = $('vendaCanal').value.trim() || 'Feira da Lua';
-  p.estoque -= qtd;
   const pagamento = (($('vendaPagamento') || {}).value || 'Pix').trim() || 'Pix';
-  u.vendas.push({ id: uid(), produtoId: p.id, nome: p.nome, quantidade: qtd, precoUnit: p.preco, custoUnit: custoUnitarioEstoque(p), total: p.preco * qtd, canal, data: $('vendaData').value || hojeISO(), pagamento, recebido: pagamento !== 'Fiado' });
+  const dataVenda = $('vendaData').value || hojeISO();
+  const vendaId = uid();
+  alterarEstoque(u, p, -qtd, 'saida', 'Venda registrada', 'venda', vendaId);
+  u.vendas.push({ id: vendaId, produtoId: p.id, nome: p.nome, quantidade: qtd, precoUnit: p.preco, custoUnit: custoUnitarioEstoque(p), total: Math.round(p.preco * qtd * 100) / 100, canal, data: dataVenda, pagamento, recebido: pagamento !== 'Fiado',
+    fiadoVencimento: pagamento === 'Fiado' ? ((($('vendaFiadoVencimento') || {}).value || '').match(/^\d{4}-\d{2}-\d{2}$/) ? $('vendaFiadoVencimento').value : somarDiasISO(dataVenda, 30)) : null,
+    pagamentosFiado: [], ...carimboOperador(u) });
   salvarDB(); renderizarRelatorio();
   mostrarMsg($('msgVenda'), 'Venda registrada: ' + p.nome + ' × ' + qtd + ' — ' + BRL(p.preco * qtd) + '.', 'ok');
 }
 
 /* ---------- painel, clientes compradores, CSV, comprovante ----------
-   Inspirado nos gerenciadores BR (Bling/Olist/Conta Azul/Kyte): painel
+   Painel
    do dia, fiado em aberto, valor do estoque, clientes com histórico e
    exportação para planilha — sem mensalidade e sem servidor. */
 function resumoPainel(u) {
@@ -1635,11 +1707,11 @@ function resumoPainel(u) {
   const soma = lista => lista.reduce((s, v) => s + (v.total || 0), 0);
   const vendasHoje = u.vendas.filter(v => v.data === hoje);
   const vendasMes = u.vendas.filter(v => (v.data || '').slice(0, 7) === mes);
-  const fiadoAberto = u.vendas.filter(v => v.pagamento === 'Fiado' && !v.recebido);
+  const fiadoAberto = u.vendas.filter(v => v.pagamento === 'Fiado' && saldoFiado(v) > 0);
   return {
     hoje: soma(vendasHoje), qtdHoje: vendasHoje.length,
     mes: soma(vendasMes), qtdMes: vendasMes.length,
-    fiado: soma(fiadoAberto), qtdFiado: fiadoAberto.length,
+    fiado: Math.round(fiadoAberto.reduce((s, v) => s + saldoFiado(v), 0) * 100) / 100, qtdFiado: fiadoAberto.length,
     estoqueCusto: u.produtos.reduce((s, p) => s + custoUnitarioEstoque(p) * (p.estoque || 0), 0),
     estoqueVenda: u.produtos.reduce((s, p) => s + precoUnitarioEstoque(p) * (p.estoque || 0), 0),
     repor: u.produtos.filter(precisaRepor).length,
@@ -1666,7 +1738,7 @@ function clientesCompradores(u) {
     if (!mapa[k]) mapa[k] = { nome: c.nome || '—', telefone: c.telefone || '', compras: 0, total: 0, fiado: 0, ultima: '' };
     const m = mapa[k];
     m.compras++; m.total += v.total || 0;
-    if (v.pagamento === 'Fiado' && !v.recebido) m.fiado += v.total || 0;
+    if (v.pagamento === 'Fiado') m.fiado += saldoFiado(v);
     if ((v.data || '') > m.ultima) m.ultima = v.data;
     if (!m.nome || m.nome === '—') m.nome = c.nome || m.nome;
     if (!m.telefone) m.telefone = c.telefone || '';
@@ -1703,13 +1775,13 @@ function linkComprovanteWhatsApp(v) {
 }
 function csvCelula(v) { return '"' + String(v ?? '').replace(/"/g, '""') + '"'; }
 function gerarCsvProdutos(u) {
-  const linhas = [['nome','categoria','codigo_barras','estoque','estoque_minimo','custo_un','preco_un','unidades_pacote','preco_pacote','fornecedor'].join(';')];
-  u.produtos.forEach(p => linhas.push([p.nome, p.categoria || '', p.codigo || '', p.estoque || 0, estoqueMinimoDe(p), (p.custo || 0).toFixed(2).replace('.', ','), (p.preco || 0).toFixed(2).replace('.', ','), p.unidadesPacote || 1, (p.precoPacote || 0).toFixed(2).replace('.', ','), p.fornecedor || ''].map(csvCelula).join(';')));
+  const linhas = [['nome','categoria','codigo_barras','estoque','estoque_minimo','estoque_ideal','custo_un','preco_un','unidades_pacote','preco_pacote','fornecedor'].join(';')];
+  u.produtos.forEach(p => linhas.push([p.nome, p.categoria || '', p.codigo || '', p.estoque || 0, estoqueMinimoDe(p), estoqueIdealDe(p), (p.custo || 0).toFixed(2).replace('.', ','), (p.preco || 0).toFixed(2).replace('.', ','), p.unidadesPacote || 1, (p.precoPacote || 0).toFixed(2).replace('.', ','), p.fornecedor || ''].map(csvCelula).join(';')));
   return '\uFEFF' + linhas.join('\r\n');
 }
 function gerarCsvVendas(u) {
-  const linhas = [['data','produto','quantidade','total','canal','pagamento','recebido','cliente','telefone'].join(';')];
-  u.vendas.forEach(v => linhas.push([v.data || '', v.nome || '', v.quantidade || 0, (v.total || 0).toFixed(2).replace('.', ','), v.canal || '', v.pagamento || '', v.pagamento === 'Fiado' ? (v.recebido ? 'sim' : 'não') : 'sim', (v.cliente && v.cliente.nome) || '', (v.cliente && v.cliente.telefone) || ''].map(csvCelula).join(';')));
+  const linhas = [['data','produto','quantidade','total','canal','pagamento','recebido','fiado_vencimento','fiado_saldo','cliente','telefone'].join(';')];
+  u.vendas.forEach(v => linhas.push([v.data || '', v.nome || '', v.quantidade || 0, (v.total || 0).toFixed(2).replace('.', ','), v.canal || '', v.pagamento || '', v.pagamento === 'Fiado' ? (saldoFiado(v) > 0 ? 'não' : 'sim') : 'sim', v.pagamento === 'Fiado' ? vencimentoFiado(v) : '', v.pagamento === 'Fiado' ? saldoFiado(v).toFixed(2).replace('.', ',') : '', (v.cliente && v.cliente.nome) || '', (v.cliente && v.cliente.telefone) || ''].map(csvCelula).join(';')));
   return '\uFEFF' + linhas.join('\r\n');
 }
 function baixarTexto(nome, texto, tipo) {
@@ -1765,7 +1837,7 @@ function criarOrcamento(dados) {
     id: uid(), criadoEm, validadeDias, validoAte: somarDiasISO(criadoEm, validadeDias),
     cliente: { nome: String((dados.cliente && dados.cliente.nome) || '').trim().slice(0, 120), telefone: telDigitos ? formatarTelefone(telDigitos) : '' },
     itens, desconto: Math.max(0, parseFloat(String(dados.desconto || 0).replace(',', '.')) || 0),
-    observacao: String(dados.observacao || '').trim().slice(0, 500), status: 'aberto', vendaId: null
+    observacao: String(dados.observacao || '').trim().slice(0, 500), status: 'aberto', vendaId: null, ...carimboOperador(u)
   };
   orcamentosDe(u).push(orcamento);
   salvarDB();
@@ -1852,7 +1924,9 @@ function converterOrcamentoEmVenda(id) {
   if ($('clienteNome')) $('clienteNome').value = (o.cliente && o.cliente.nome) || '';
   if ($('clienteCpf')) $('clienteCpf').value = '';
   if ($('clienteTelefone')) $('clienteTelefone').value = (o.cliente && o.cliente.telefone) || '';
+  origemProximaVenda = 'orçamento convertido';
   finalizarVendaCarrinho();
+  origemProximaVenda = null;
   if (u.vendas.length === vendasAntes) {
     const msg = ($('msgFinalizarVenda') || {}).innerHTML || '';
     return { erro: 'Não consegui finalizar a venda do orçamento. Veja a aba Vendas: os itens ficaram no carrinho para você conferir. ' + msg.replace(/<[^>]+>/g, '') };
@@ -1968,7 +2042,7 @@ function adicionarContaPagar(dados) {
   if (!fornecedor) return { erro: 'Informe o fornecedor ou nome da conta.' };
   if (!(valor > 0)) return { erro: 'Informe um valor maior que zero.' };
   if (!dados.vencimento) return { erro: 'Informe a data de vencimento.' };
-  const conta = { id: uid(), fornecedor, descricao: String(dados.descricao || '').trim().slice(0, 200), valor, vencimento: dados.vencimento, pago: false, pagoEm: null, criadoEm: hojeISO() };
+  const conta = { id: uid(), fornecedor, descricao: String(dados.descricao || '').trim().slice(0, 200), valor, vencimento: dados.vencimento, pago: false, pagoEm: null, criadoEm: hojeISO(), ...carimboOperador(u), baixaOperadorId: null, baixaOperadorNome: null };
   contasPagarDe(u).push(conta);
   salvarDB();
   return { conta };
@@ -1977,6 +2051,8 @@ function alternarContaPaga(id) {
   const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
   if (!c) return null;
   c.pago = !c.pago; c.pagoEm = c.pago ? hojeISO() : null;
+  const carimboBaixa = c.pago ? carimboOperador(u) : { operadorId: null, operadorNome: null };
+  c.baixaOperadorId = carimboBaixa.operadorId; c.baixaOperadorNome = carimboBaixa.operadorNome;
   salvarDB(); renderizarContas();
   return c;
 }
@@ -2020,6 +2096,8 @@ function renderizarContas() {
   }).join('') : '<p class="sub">Nenhuma conta cadastrada ainda.</p>';
   el.querySelectorAll('[data-conta-pagar]').forEach(b => b.onclick = () => alternarContaPaga(b.dataset.contaPagar));
   el.querySelectorAll('[data-conta-excluir]').forEach(b => b.onclick = () => { if (confirm('Excluir esta conta?')) excluirContaPagar(b.dataset.contaExcluir); });
+  renderizarReceber();
+  renderizarFluxoPrevisto();
 }
 /* ---------- lucro estimado ----------
    Receita = total da venda (já com desconto). Custo = custo cadastrado
@@ -2043,6 +2121,939 @@ function lucroPeriodo(u, vendas) {
   const lucro = Math.round((receita - custo) * 100) / 100;
   return { receita, custo, lucro, margemPct: receita > 0 ? Math.round(lucro / receita * 1000) / 10 : 0, itensSemCusto };
 }
+
+
+
+/* ---------- 7. operadores internos (quem vendeu o quê) ----------
+   Mesma conta Google nos dois aparelhos: perfil interno sem senha/PIN.
+   Cadastro sincroniza (backup/Drive); a SELEÇÃO fica só neste aparelho
+   (localStorage), para Marco e Flávia usarem ao mesmo tempo. */
+const OPERADOR_LOCAL_KEY = 'nvprint3d_operador_atual_v1';
+function garantirOperadores(u) {
+  if (!u) return [];
+  if (!Array.isArray(u.operadores) || !u.operadores.length) {
+    u.operadores = [
+      { id: 'op-marco', nome: 'Marco', cor: '#0d9488', ativo: true, criadoEm: hojeISO() },
+      { id: 'op-flavia', nome: 'Flávia', cor: '#db2777', ativo: true, criadoEm: hojeISO() }
+    ];
+  }
+  return u.operadores;
+}
+function operadoresAtivos(u) { return garantirOperadores(u).filter(o => o.ativo !== false); }
+function selecaoOperadorLocal(u) {
+  try {
+    const mapa = JSON.parse(localStorage.getItem(OPERADOR_LOCAL_KEY)) || {};
+    return mapa[String((u && u.email) || '').toLowerCase()] || null;
+  } catch (e) { return null; }
+}
+function operadorSelecionadoExplicitamente(u) {
+  const id = selecaoOperadorLocal(u);
+  return id ? operadoresAtivos(u).find(o => o.id === id) || null : null;
+}
+/* Padrão sensato sem travar: sem seleção neste aparelho, vale o primeiro
+   operador ativo (Marco) e a central pede para confirmar quem está usando. */
+function operadorAtual(u) {
+  u = u || usuarioAtual(); if (!u) return null;
+  return operadorSelecionadoExplicitamente(u) || operadoresAtivos(u)[0] || null;
+}
+function selecionarOperador(id) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  const op = operadoresAtivos(u).find(o => o.id === id);
+  if (!op) return { erro: 'Operador não encontrado ou desativado.' };
+  try {
+    const mapa = JSON.parse(localStorage.getItem(OPERADOR_LOCAL_KEY)) || {};
+    mapa[String(u.email || '').toLowerCase()] = op.id;
+    localStorage.setItem(OPERADOR_LOCAL_KEY, JSON.stringify(mapa));
+  } catch (e) {}
+  atualizarTopoOperador();
+  return { operador: op };
+}
+function carimboOperador(u) {
+  const op = operadorAtual(u || usuarioAtual());
+  return op ? { operadorId: op.id, operadorNome: op.nome } : { operadorId: null, operadorNome: null };
+}
+function nomeOperadorRegistro(reg) {
+  return (reg && reg.operadorNome) || 'Não identificado';
+}
+function adicionarOperador(dados) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  dados = dados || {};
+  const nome = String(dados.nome || '').trim().slice(0, 60);
+  if (!nome) return { erro: 'Informe o nome do operador.' };
+  if (garantirOperadores(u).some(o => o.nome.toLowerCase() === nome.toLowerCase()))
+    return { erro: 'Já existe um operador com esse nome.' };
+  const cor = /^#[0-9a-f]{6}$/i.test(String(dados.cor || '')) ? dados.cor : '#0d9488';
+  const operador = { id: uid(), nome, cor, ativo: true, criadoEm: hojeISO() };
+  u.operadores.push(operador);
+  salvarDB();
+  return { operador };
+}
+function editarOperador(id, dados) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  const op = garantirOperadores(u).find(o => o.id === id);
+  if (!op) return { erro: 'Operador não encontrado.' };
+  dados = dados || {};
+  const nome = String(dados.nome != null ? dados.nome : op.nome).trim().slice(0, 60);
+  if (!nome) return { erro: 'Informe o nome do operador.' };
+  if (u.operadores.some(o => o.id !== id && o.nome.toLowerCase() === nome.toLowerCase()))
+    return { erro: 'Já existe um operador com esse nome.' };
+  op.nome = nome;
+  if (/^#[0-9a-f]{6}$/i.test(String(dados.cor || ''))) op.cor = dados.cor;
+  salvarDB(); atualizarTopoOperador();
+  return { operador: op };
+}
+function alternarOperadorAtivo(id) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  const op = garantirOperadores(u).find(o => o.id === id);
+  if (!op) return { erro: 'Operador não encontrado.' };
+  if (op.ativo !== false && operadoresAtivos(u).length <= 1)
+    return { erro: 'Precisa sobrar pelo menos um operador ativo.' };
+  op.ativo = op.ativo === false ? true : false;
+  salvarDB(); atualizarTopoOperador();
+  return { operador: op };
+}
+function atualizarTopoOperador() {
+  const btn = $('btnOperadorTopo'); const u = usuarioAtual();
+  if (!btn) return;
+  if (!u) { btn.classList.add('escondido'); return; }
+  const op = operadorAtual(u);
+  btn.classList.remove('escondido');
+  btn.textContent = '👤 ' + (op ? op.nome : 'Operador');
+  btn.title = 'Operador neste aparelho: ' + (op ? op.nome : 'nenhum') + ' — toque para trocar';
+  btn.style.borderColor = op && op.cor ? op.cor : '';
+}
+function renderizarOperadores() {
+  const u = usuarioAtual(); const el = $('listaOperadores'); if (!u || !el) return;
+  const atual = operadorAtual(u);
+  el.innerHTML = garantirOperadores(u).map(o => {
+    const inicial = esc((o.nome || '?').trim().charAt(0).toUpperCase());
+    const cor = /^#[0-9a-f]{6}$/i.test(String(o.cor || '')) ? o.cor : '#0d9488';
+    return '<div class="produto"><div class="info">' +
+      '<span class="badge" style="background:' + cor + ';color:#fff">' + inicial + '</span> ' +
+      '<strong>' + esc(o.nome) + '</strong>' +
+      (atual && atual.id === o.id ? ' <span class="badge aprovado">neste aparelho</span>' : '') +
+      (o.ativo === false ? ' <span class="badge expirado">desativado</span>' : '') +
+      '<div class="linha" style="flex-wrap:wrap;gap:6px;margin-top:8px;align-items:end">' +
+      '<label style="margin:0">Nome<input id="operadorNome-' + o.id + '" value="' + esc(o.nome) + '" style="width:160px"></label>' +
+      '<label style="margin:0">Cor<input type="color" id="operadorCor-' + o.id + '" value="' + cor + '" style="width:70px;padding:4px"></label>' +
+      '<button class="btn sec peq" data-operador-salvar="' + o.id + '">Salvar</button>' +
+      (o.ativo !== false ? '<button class="btn peq" data-operador-usar="' + o.id + '">Usar neste aparelho</button>' : '') +
+      '<button class="btn sec peq" data-operador-ativo="' + o.id + '">' + (o.ativo === false ? 'Reativar' : 'Desativar') + '</button>' +
+      '</div></div></div>';
+  }).join('');
+  el.querySelectorAll('[data-operador-usar]').forEach(b => b.onclick = () => {
+    const r = selecionarOperador(b.dataset.operadorUsar);
+    if (r.erro) return mostrarMsg($('msgOperador'), r.erro, 'erro');
+    renderizarOperadores(); renderizarInicio();
+    mostrarMsg($('msgOperador'), '✅ Operador neste aparelho: ' + r.operador.nome + '.', 'ok');
+  });
+  el.querySelectorAll('[data-operador-salvar]').forEach(b => b.onclick = () => {
+    const id = b.dataset.operadorSalvar;
+    const r = editarOperador(id, { nome: (($('operadorNome-' + id) || {}).value), cor: (($('operadorCor-' + id) || {}).value) });
+    if (r.erro) return mostrarMsg($('msgOperador'), r.erro, 'erro');
+    renderizarOperadores();
+    mostrarMsg($('msgOperador'), '✅ Operador atualizado: ' + r.operador.nome + ' (histórico antigo mantém o nome da época).', 'ok');
+  });
+  el.querySelectorAll('[data-operador-ativo]').forEach(b => b.onclick = () => {
+    const r = alternarOperadorAtivo(b.dataset.operadorAtivo);
+    if (r.erro) return mostrarMsg($('msgOperador'), r.erro, 'erro');
+    renderizarOperadores();
+    mostrarMsg($('msgOperador'), r.operador.ativo ? 'Operador reativado: ' + r.operador.nome : 'Operador desativado: ' + r.operador.nome + ' (histórico preservado).', 'ok');
+  });
+}
+function vendasPorOperador(u, vendas) {
+  const mapa = {};
+  (vendas || []).forEach(v => {
+    const nome = nomeOperadorRegistro(v);
+    const k = v.operadorId || 'nao-identificado';
+    if (!mapa[k]) mapa[k] = { operadorId: v.operadorId || null, nome, vendas: 0, total: 0 };
+    mapa[k].vendas++;
+    mapa[k].total = Math.round((mapa[k].total + (v.total || 0)) * 100) / 100;
+  });
+  return Object.values(mapa).sort((a, b) => b.total - a.total);
+}
+
+
+/* ---------- fase 1: central, estoque, reposição, receber, caixa, decisão ----------
+   Sem servidor e
+   sem custo: tudo mora nos dados da conta (backup + Drive), com padrões
+   seguros para backup antigo. Histórico de estoque começa nesta versão. */
+let origemProximaVenda = null;
+let caixaSangriasTemp = [];
+let caixaDataCarregada = '';
+function dinheiro(v) { return Math.round((parseFloat(String(v ?? 0).replace(',', '.')) || 0) * 100) / 100; }
+function dataValidaISO(d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !isNaN(Date.parse(d + 'T12:00:00')); }
+function diasEntreISO(de, ate) {
+  if (!dataValidaISO(de) || !dataValidaISO(ate)) return 0;
+  return Math.round((Date.parse(ate + 'T12:00:00') - Date.parse(de + 'T12:00:00')) / 86400000);
+}
+function estoqueIdealDe(p) { return p && p.estoqueIdeal != null ? Math.max(0, parseInt(p.estoqueIdeal) || 0) : 0; }
+function movimentacoesDe(u) { if (!Array.isArray(u.movimentacoesEstoque)) u.movimentacoesEstoque = []; return u.movimentacoesEstoque; }
+function fechamentosDe(u) { if (!Array.isArray(u.fechamentosCaixa)) u.fechamentosCaixa = []; return u.fechamentosCaixa; }
+function garantirFase1(u) { movimentacoesDe(u); fechamentosDe(u); return u; }
+const ROTULO_MOVIMENTO = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', perda: 'Perda', devolucao: 'Devolução' };
+function registrarMovimentacaoEstoque(u, p, delta, tipo, motivo, origem, refId, antes, depois) {
+  if (!u || !p || !delta) return null;
+  const mov = {
+    id: uid(), em: new Date().toISOString(), data: hojeISO(),
+    produtoId: p.id, produtoNome: p.nome || 'Produto',
+    tipo: ROTULO_MOVIMENTO[tipo] ? tipo : 'ajuste',
+    delta, antes: antes != null ? antes : (p.estoque || 0) - delta,
+    depois: depois != null ? depois : (p.estoque || 0),
+    motivo: String(motivo || '').slice(0, 200), origem: String(origem || '').slice(0, 80), refId: refId || null,
+    ...carimboOperador(u)
+  };
+  movimentacoesDe(u).push(mov);
+  return mov;
+}
+function alterarEstoque(u, p, delta, tipo, motivo, origem, refId) {
+  if (!u || !p) return { erro: 'Produto não encontrado.' };
+  delta = parseInt(delta) || 0;
+  if (!delta) return { antes: p.estoque || 0, depois: p.estoque || 0, movimento: null };
+  const antes = p.estoque || 0;
+  const depois = antes + delta;
+  if (depois < 0) return { erro: 'Estoque de "' + p.nome + '" ficaria negativo (' + antes + ' → ' + depois + '). Nada foi alterado.' };
+  p.estoque = depois;
+  const movimento = registrarMovimentacaoEstoque(u, p, delta, tipo, motivo, origem, refId, antes, depois);
+  return { antes, depois, movimento };
+}
+function aplicarAjusteEstoque(dados) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  dados = dados || {};
+  const p = u.produtos.find(x => x.id === dados.produtoId);
+  if (!p) return { erro: 'Selecione um produto.' };
+  const tipo = ROTULO_MOVIMENTO[dados.tipo] ? dados.tipo : 'ajuste';
+  const qtd = parseInt(dados.quantidade);
+  if (!isFinite(qtd) || qtd === 0) return { erro: 'Informe uma quantidade diferente de zero.' };
+  let delta;
+  if (tipo === 'entrada' || tipo === 'devolucao') {
+    if (qtd < 0) return { erro: 'Para entrada/devolução, a quantidade deve ser positiva.' };
+    delta = qtd;
+  } else if (tipo === 'saida' || tipo === 'perda') {
+    if (qtd < 0) return { erro: 'Para saída/perda, a quantidade deve ser positiva.' };
+    delta = -qtd;
+  } else delta = qtd;
+  const motivo = String(dados.motivo || '').trim() || ROTULO_MOVIMENTO[tipo] + ' manual';
+  const r = alterarEstoque(u, p, delta, tipo, motivo, 'ajuste manual');
+  if (r.erro) return r;
+  salvarDB();
+  return { produto: p, antes: r.antes, depois: r.depois, movimento: r.movimento };
+}
+
+/* ----- 4. fiado / contas a receber (helpers usados pela central) ----- */
+function pagamentosFiadoDe(v) { return Array.isArray(v.pagamentosFiado) ? v.pagamentosFiado : []; }
+function saldoFiado(v) {
+  if (!v || v.pagamento !== 'Fiado') return 0;
+  const pagamentos = pagamentosFiadoDe(v);
+  if (!pagamentos.length && v.recebido) return 0;
+  const pago = pagamentos.reduce((s, pg) => s + (pg.valor || 0), 0);
+  return Math.max(0, Math.round(((v.total || 0) - pago) * 100) / 100);
+}
+function vencimentoFiado(v) {
+  if (v && dataValidaISO(v.fiadoVencimento)) return v.fiadoVencimento;
+  return somarDiasISO((v && v.data) || hojeISO(), 30);
+}
+function fiadoVencido(v, hoje) { return saldoFiado(v) > 0 && vencimentoFiado(v) < (hoje || hojeISO()); }
+function registrarPagamentoFiado(vendaId, dados) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  const v = u.vendas.find(x => x.id === vendaId);
+  if (!v || v.pagamento !== 'Fiado') return { erro: 'Venda no fiado não encontrada.' };
+  dados = dados || {};
+  const saldo = saldoFiado(v);
+  if (!(saldo > 0)) return { erro: 'Este fiado já está quitado.' };
+  const valor = dinheiro(dados.valor);
+  if (!(valor > 0)) return { erro: 'Informe um valor de pagamento maior que zero.' };
+  if (valor > saldo + 0.005) return { erro: 'Pagamento maior que o saldo do fiado (' + BRL(saldo) + '). Confira o valor.' };
+  const forma = ['Pix', 'Dinheiro', 'Cartão de débito', 'Cartão de crédito', 'Outro'].includes(dados.formaPagamento) ? dados.formaPagamento : 'Pix';
+  if (!Array.isArray(v.pagamentosFiado)) v.pagamentosFiado = [];
+  const pagamento = { id: uid(), data: dataValidaISO(dados.data) ? dados.data : hojeISO(), valor, formaPagamento: forma, observacao: String(dados.observacao || '').trim().slice(0, 200), ...carimboOperador(u) };
+  v.pagamentosFiado.push(pagamento);
+  const novoSaldo = saldoFiado(v);
+  v.recebido = novoSaldo <= 0;
+  v.recebidoEm = v.recebido ? pagamento.data : null;
+  salvarDB();
+  return { venda: v, pagamento, saldo: novoSaldo };
+}
+function textoLembreteFiado(v) {
+  const nome = v.cliente && v.cliente.nome ? v.cliente.nome : '';
+  return 'Olá' + (nome ? ' ' + nome : '') + '! Passando para lembrar do fiado de ' + BRL(saldoFiado(v)) +
+    ' (compra de ' + formatarDataBR(v.data) + ', vencimento ' + formatarDataBR(vencimentoFiado(v)) + ').' +
+    ' Quando puder, me chama para acertarmos. Obrigado!';
+}
+function linkLembreteFiado(v) {
+  const tel = String((v.cliente && v.cliente.telefone) || '').replace(/\D/g, '');
+  return 'https://wa.me/' + (tel ? '55' + tel : '') + '?text=' + encodeURIComponent(textoLembreteFiado(v));
+}
+function fiadosAbertos(u) {
+  return (u.vendas || []).filter(v => v.pagamento === 'Fiado' && saldoFiado(v) > 0)
+    .slice().sort((a, b) => vencimentoFiado(a).localeCompare(vencimentoFiado(b)));
+}
+function resumoReceber(u, hoje) {
+  const ref = hoje || hojeISO();
+  const abertos = fiadosAbertos(u);
+  const vencidos = abertos.filter(v => fiadoVencido(v, ref));
+  const porCliente = {};
+  abertos.forEach(v => {
+    const nome = (v.cliente && v.cliente.nome) || 'Sem cliente';
+    const tel = (v.cliente && v.cliente.telefone) || '';
+    const k = (tel || nome).toLowerCase();
+    if (!porCliente[k]) porCliente[k] = { nome, telefone: tel, saldo: 0, vendas: 0 };
+    porCliente[k].saldo = Math.round((porCliente[k].saldo + saldoFiado(v)) * 100) / 100;
+    porCliente[k].vendas++;
+  });
+  return {
+    saldo: Math.round(abertos.reduce((s, v) => s + saldoFiado(v), 0) * 100) / 100, qtd: abertos.length,
+    vencido: Math.round(vencidos.reduce((s, v) => s + saldoFiado(v), 0) * 100) / 100, qtdVencido: vencidos.length,
+    clientes: Object.values(porCliente).sort((a, b) => b.saldo - a.saldo)
+  };
+}
+function fluxoPrevisto(u, hoje, dias) {
+  const ref = hoje || hojeISO();
+  const limite = somarDiasISO(ref, dias == null ? 30 : dias);
+  const receberLista = fiadosAbertos(u).filter(v => vencimentoFiado(v) <= limite);
+  const pagarLista = contasPagarDe(u).filter(c => !c.pago && c.vencimento && c.vencimento <= limite);
+  const receber = Math.round(receberLista.reduce((s, v) => s + saldoFiado(v), 0) * 100) / 100;
+  const pagar = Math.round(pagarLista.reduce((s, c) => s + (c.valor || 0), 0) * 100) / 100;
+  return { de: ref, ate: limite, receber, qtdReceber: receberLista.length, pagar, qtdPagar: pagarLista.length, saldo: Math.round((receber - pagar) * 100) / 100 };
+}
+
+/* ----- 3. reposição inteligente ----- */
+function itensDaVenda(v) {
+  if (Array.isArray(v.itens) && v.itens.length) return v.itens;
+  return [{ produtoId: v.produtoId || null, nome: v.nome || 'Produto', quantidade: v.quantidade || 0, qtdItens: v.quantidade || 0, total: v.total || 0, custoUnit: v.custoUnit }];
+}
+function giroProduto30(u, produtoId, hoje) {
+  const ref = hoje || hojeISO();
+  const inicio = somarDiasISO(ref, -29);
+  let qtd = 0;
+  (u.vendas || []).forEach(v => {
+    if (!v.data || v.data < inicio || v.data > ref) return;
+    itensDaVenda(v).forEach(it => { if (it.produtoId === produtoId) qtd += it.quantidade || 0; });
+  });
+  return qtd;
+}
+function sugestaoReposicao(u, hoje) {
+  const ref = hoje || hojeISO();
+  const lista = [];
+  (u.produtos || []).forEach(p => {
+    const estoque = p.estoque || 0;
+    const ideal = estoqueIdealDe(p);
+    const minimo = estoqueMinimoDe(p);
+    const giro30 = giroProduto30(u, p.id, ref);
+    const alvo = ideal > 0 ? ideal : Math.max(minimo, giro30);
+    const sugerida = Math.max(0, alvo - estoque);
+    if (!sugerida) return;
+    if (!(ideal > 0 || minimo > 0 || giro30 > 0)) return;
+    const base = ideal > 0 ? 'estoque ideal ' + ideal : (giro30 >= minimo && giro30 > 0 ? 'giro de 30 dias: ' + giro30 + ' un.' : 'estoque mínimo ' + minimo);
+    lista.push({
+      produtoId: p.id, nome: p.nome, fornecedor: (p.fornecedor || '').trim() || 'Sem fornecedor',
+      estoque, minimo, ideal, giro30, alvo, sugerida, base,
+      custoUnit: custoUnitarioEstoque(p), custoEstimado: Math.round(custoUnitarioEstoque(p) * sugerida * 100) / 100
+    });
+  });
+  return lista.sort((a, b) => a.fornecedor.localeCompare(b.fornecedor, 'pt-BR') || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+function agruparReposicao(lista) {
+  const grupos = {};
+  (lista || []).filter(it => (it.sugerida || 0) > 0).forEach(it => {
+    const f = it.fornecedor || 'Sem fornecedor';
+    if (!grupos[f]) grupos[f] = { fornecedor: f, itens: [], total: 0 };
+    grupos[f].itens.push(it);
+    grupos[f].total = Math.round((grupos[f].total + (it.custoUnit || 0) * it.sugerida) * 100) / 100;
+  });
+  return Object.values(grupos).sort((a, b) => a.fornecedor.localeCompare(b.fornecedor, 'pt-BR'));
+}
+function textoReposicao(grupos) {
+  const linhas = ['Lista de reposição — NVPrint3D', 'Data: ' + formatarDataBR(hojeISO()), ''];
+  let geral = 0;
+  (grupos || []).forEach(g => {
+    linhas.push('Fornecedor: ' + g.fornecedor);
+    g.itens.forEach(it => linhas.push('• ' + it.nome + ' — ' + it.sugerida + ' un. (estoque ' + it.estoque + ', alvo ' + it.alvo + ')'));
+    linhas.push('Custo estimado: ' + BRL(g.total), '');
+    geral += g.total;
+  });
+  linhas.push('Custo estimado total: ' + BRL(Math.round(geral * 100) / 100));
+  return linhas.join('\n');
+}
+function linkWhatsReposicao(grupos) {
+  return 'https://wa.me/?text=' + encodeURIComponent(textoReposicao(grupos));
+}
+function reposicaoImpressaoHTML(grupos) {
+  let geral = 0;
+  const blocos = (grupos || []).map(g => {
+    geral += g.total;
+    return '<h2>Fornecedor: ' + esc(g.fornecedor) + '</h2><table><tr><th>Produto</th><th>Estoque</th><th>Alvo</th><th>Comprar</th><th>Custo est.</th></tr>' +
+      g.itens.map(it => '<tr><td>' + esc(it.nome) + '</td><td>' + it.estoque + '</td><td>' + it.alvo + '</td><td>' + it.sugerida + ' un.</td><td>' + BRL((it.custoUnit || 0) * it.sugerida) + '</td></tr>').join('') +
+      '</table><p><strong>Custo estimado: ' + BRL(g.total) + '</strong></p>';
+  }).join('');
+  return '<div class="reposicao-impressa"><h1>Lista de reposição — NVPrint3D</h1><p>Data: ' + formatarDataBR(hojeISO()) + '</p>' +
+    (blocos || '<p>Nada para repor.</p>') + '<p><strong>Custo estimado total: ' + BRL(Math.round(geral * 100) / 100) + '</strong></p></div>';
+}
+
+/* ----- 1. central de pendências ----- */
+function centralPendencias(u, hoje) {
+  const ref = hoje || hojeISO();
+  const em7 = somarDiasISO(ref, 7);
+  const vendasHoje = (u.vendas || []).filter(v => v.data === ref);
+  const contas = contasPagarDe(u).filter(c => !c.pago);
+  const contasVencidas = contas.filter(c => c.vencimento && c.vencimento < ref);
+  const contasVencendo = contas.filter(c => c.vencimento && c.vencimento >= ref && c.vencimento <= em7);
+  const receber = resumoReceber(u, ref);
+  const reposicao = sugestaoReposicao(u, ref);
+  const orcamentos = orcamentosDe(u);
+  const soma = lista => Math.round(lista.reduce((s, c) => s + (c.valor || 0), 0) * 100) / 100;
+  return {
+    vendasHoje: { qtd: vendasHoje.length, total: Math.round(vendasHoje.reduce((s, v) => s + (v.total || 0), 0) * 100) / 100 },
+    contasVencidas: { qtd: contasVencidas.length, total: soma(contasVencidas), lista: contasVencidas },
+    contasVencendo7: { qtd: contasVencendo.length, total: soma(contasVencendo), lista: contasVencendo },
+    fiado: receber,
+    repor: { qtd: reposicao.length, lista: reposicao },
+    orcamentosAbertos: orcamentos.filter(o => statusOrcamento(o, ref) === 'aberto').length,
+    orcamentosVencendo7: orcamentos.filter(o => statusOrcamento(o, ref) === 'aberto' && o.validoAte && o.validoAte >= ref && o.validoAte <= em7).length,
+    orcamentosExpirados: orcamentos.filter(o => statusOrcamento(o, ref) === 'expirado').length,
+    orcamentosAprovados: orcamentos.filter(o => statusOrcamento(o, ref) === 'aprovado').length
+  };
+}
+function renderizarInicio() {
+  const u = usuarioAtual(); const el = $('centralPendencias'); if (!u || !el) return;
+  garantirFase1(u);
+  atualizarBadgeCarrinho();
+  const c = centralPendencias(u);
+  const card = (titulo, numero, detalhe, aba, alerta) =>
+    '<button type="button" class="card card-pendencia' + (alerta ? ' alerta' : '') + '" data-ir-aba="' + aba + '">' +
+    '<strong>' + esc(titulo) + '</strong><div class="numero">' + esc(numero) + '</div><div class="meta">' + esc(detalhe) + '</div></button>';
+  const alertas = c.contasVencidas.qtd + c.fiado.qtdVencido + c.orcamentosExpirados;
+  const explicito = operadorSelecionadoExplicitamente(u);
+  el.innerHTML =
+    (!explicito ? '<div class="card"><strong>Quem está usando este aparelho?</strong><p class="sub">Sem senha: toque no seu nome para as vendas saírem no operador certo. Enquanto não escolher, vale o padrão ' + esc((operadorAtual(u) || {}).nome || 'Marco') + '.</p><div class="linha" style="flex-wrap:wrap;gap:8px">' +
+      operadoresAtivos(u).map(o => '<button class="btn peq" data-escolher-operador="' + o.id + '">Sou ' + esc(o.nome) + '</button>').join('') + '</div></div>' : '') +
+    (alertas ? '<div class="aviso">⚠ ' + alertas + ' pendência(s) vencida(s) para resolver: contas, fiado ou orçamentos expirados.</div>'
+             : '<div class="ok">Nenhuma pendência vencida. Confira abaixo o que vence nos próximos dias.</div>') +
+    '<div class="grid-cards">' +
+    card('Vendas de hoje', BRL(c.vendasHoje.total), c.vendasHoje.qtd + ' venda(s) hoje', 'relatorio', false) +
+    card('Contas vencidas', BRL(c.contasVencidas.total), c.contasVencidas.qtd + ' conta(s) vencida(s)', 'contas', c.contasVencidas.qtd > 0) +
+    card('Contas vencendo em 7 dias', BRL(c.contasVencendo7.total), c.contasVencendo7.qtd + ' conta(s) a vencer', 'contas', false) +
+    card('Fiado em aberto', BRL(c.fiado.saldo), c.fiado.qtd + ' venda(s) · vencido ' + BRL(c.fiado.vencido), 'contas', c.fiado.qtdVencido > 0) +
+    card('Produtos para repor', String(c.repor.qtd), c.repor.qtd ? 'ver lista de reposição' : 'estoque dentro do alvo', 'estoque', c.repor.qtd > 0) +
+    card('Orçamentos abertos', String(c.orcamentosAbertos), c.orcamentosVencendo7 + ' vencendo em 7 dias · ' + c.orcamentosAprovados + ' aprovado(s)', 'orcamentos', false) +
+    card('Orçamentos expirados', String(c.orcamentosExpirados), c.orcamentosExpirados ? 'renovar ou recusar' : 'nenhum expirado', 'orcamentos', c.orcamentosExpirados > 0) +
+    card('Caixa do dia', 'Fechar', 'conferir dinheiro, Pix e cartão', 'caixa', false) +
+    '</div>' +
+    (c.contasVencidas.lista.length ? '<div class="card"><h2>Contas vencidas</h2><ul class="lista-simples">' +
+      c.contasVencidas.lista.slice(0, 5).map(x => '<li>' + esc(x.fornecedor) + ' — ' + BRL(x.valor) + ' · venceu ' + formatarDataBR(x.vencimento) + '</li>').join('') + '</ul></div>' : '') +
+    (c.repor.lista.length ? '<div class="card"><h2>Repor primeiro</h2><ul class="lista-simples">' +
+      c.repor.lista.slice(0, 5).map(x => '<li>' + esc(x.nome) + ' — estoque ' + x.estoque + ', comprar ' + x.sugerida + ' un. (' + esc(x.fornecedor) + ')</li>').join('') + '</ul></div>' : '');
+  el.querySelectorAll('[data-ir-aba]').forEach(b => b.onclick = () => mostrarAba(b.dataset.irAba));
+  el.querySelectorAll('[data-escolher-operador]').forEach(b => b.onclick = () => { selecionarOperador(b.dataset.escolherOperador); renderizarInicio(); });
+}
+
+/* ----- 2/3. tela de estoque ----- */
+function atualizarPreviaAjuste() {
+  const u = usuarioAtual(); const el = $('ajustePrevia'); if (!u || !el) return;
+  const p = u.produtos.find(x => x.id === (($('ajusteProduto') || {}).value || ''));
+  if (!p) { el.textContent = 'Selecione o produto e a quantidade para ver antes → depois.'; return; }
+  const tipo = ($('ajusteTipo') || {}).value || 'entrada';
+  const qtd = parseInt(($('ajusteQtd') || {}).value);
+  if (!isFinite(qtd) || qtd === 0) { el.textContent = p.nome + ': estoque atual ' + (p.estoque || 0) + ' un. Informe a quantidade.'; return; }
+  const delta = (tipo === 'saida' || tipo === 'perda') ? -Math.abs(qtd) : (tipo === 'ajuste' ? qtd : Math.abs(qtd));
+  const depois = (p.estoque || 0) + delta;
+  el.innerHTML = '<strong>Prévia:</strong> ' + esc(p.nome) + ' — ' + (p.estoque || 0) + ' → ' + depois + ' un.' +
+    (depois < 0 ? ' <span class="estoque-baixo">⚠ ficaria negativo: o app vai recusar.</span>' : '');
+}
+function renderizarHistorico() {
+  const u = usuarioAtual(); const el = $('listaMovimentacoes'); if (!u || !el) return;
+  const termo = ((($('historicoBusca') || {}).value) || '').toLowerCase();
+  const tipo = (($('historicoTipo') || {}).value) || '';
+  const lista = movimentacoesDe(u).slice().reverse()
+    .filter(m => (!tipo || m.tipo === tipo) && (!termo || (m.produtoNome + ' ' + m.motivo + ' ' + m.origem).toLowerCase().includes(termo)))
+    .slice(0, 100);
+  el.innerHTML = lista.length ? lista.map(m =>
+    '<div class="produto"><div class="info"><strong>' + esc(m.produtoNome) + '</strong> ' +
+    '<span class="badge ' + esc(m.tipo) + '">' + esc(ROTULO_MOVIMENTO[m.tipo] || m.tipo) + ' ' + (m.delta > 0 ? '+' : '') + m.delta + '</span>' +
+    '<div class="meta">' + formatarDataBR(m.data) + ' · estoque ' + m.antes + ' → ' + m.depois + ' un.' +
+    (m.motivo ? ' · ' + esc(m.motivo) : '') + (m.origem ? ' · origem: ' + esc(m.origem) : '') + ' · operador: ' + esc(nomeOperadorRegistro(m)) + '</div></div></div>').join('')
+    : '<p class="sub">Nenhuma movimentação registrada ainda neste filtro. O histórico começa a partir desta versão — venda, importação de NF-e ou ajuste manual aparecem aqui.</p>';
+}
+function gruposReposicaoDaTela() {
+  const u = usuarioAtual(); if (!u) return [];
+  const base = sugestaoReposicao(u);
+  const lista = base.map(it => {
+    const campo = document.querySelector ? document.querySelector('[data-reposicao-qtd="' + it.produtoId + '"]') : null;
+    const qtd = campo ? Math.max(0, parseInt(campo.value) || 0) : it.sugerida;
+    return { ...it, sugerida: qtd, custoEstimado: Math.round(it.custoUnit * qtd * 100) / 100 };
+  });
+  return agruparReposicao(lista);
+}
+function atualizarTotaisReposicao() {
+  const grupos = gruposReposicaoDaTela();
+  let geral = 0;
+  grupos.forEach(g => {
+    geral += g.total;
+    document.querySelectorAll('[data-subtotal-fornecedor]').forEach(el => {
+      if (el.dataset.subtotalFornecedor === g.fornecedor) el.textContent = BRL(g.total);
+    });
+  });
+  const el = $('reposicaoTotalGeral');
+  if (el) el.textContent = BRL(Math.round(geral * 100) / 100);
+}
+function renderizarReposicao() {
+  const u = usuarioAtual(); const el = $('listaReposicao'); if (!u || !el) return;
+  const grupos = agruparReposicao(sugestaoReposicao(u));
+  if (!grupos.length) {
+    el.innerHTML = '<p class="sub">Nada para repor agora: nenhum produto abaixo do estoque ideal, do mínimo ou do giro de 30 dias. Defina estoque mínimo/ideal no cadastro para a sugestão ficar mais certeira.</p>';
+    return;
+  }
+  el.innerHTML = grupos.map(g =>
+    '<h3 style="margin-top:14px">' + esc(g.fornecedor) + ' — custo estimado <span data-subtotal-fornecedor="' + esc(g.fornecedor) + '">' + BRL(g.total) + '</span></h3>' +
+    g.itens.map(it =>
+      '<div class="produto"><div class="info"><strong>' + esc(it.nome) + '</strong>' +
+      '<div class="meta">Estoque ' + it.estoque + ' · alvo ' + it.alvo + ' (' + esc(it.base) + ') · custo un. ' + BRL(it.custoUnit) + '</div></div>' +
+      '<label style="margin:0">Comprar <input type="number" min="0" step="1" value="' + it.sugerida + '" data-reposicao-qtd="' + it.produtoId + '" style="width:90px;display:inline-block"></label></div>').join('')
+  ).join('') + '<p style="margin-top:10px"><strong>Custo estimado total: <span id="reposicaoTotalGeral">' +
+    BRL(Math.round(grupos.reduce((s, g) => s + g.total, 0) * 100) / 100) + '</span></strong></p>';
+  el.querySelectorAll('[data-reposicao-qtd]').forEach(inp => inp.addEventListener('input', atualizarTotaisReposicao));
+}
+function renderizarEstoque() {
+  const u = usuarioAtual(); if (!u) return;
+  garantirFase1(u);
+  const sel = $('ajusteProduto');
+  if (sel) {
+    const anterior = sel.value;
+    const ordenados = u.produtos.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    sel.innerHTML = '<option value="">Selecione um produto…</option>' +
+      ordenados.map(p => '<option value="' + esc(p.id) + '">' + esc(p.nome) + ' (estoque ' + (p.estoque || 0) + ')</option>').join('') +
+      (ordenados.length ? '' : '<option value="" disabled>Nenhum produto cadastrado</option>');
+    sel.value = ordenados.some(p => p.id === anterior) ? anterior : '';
+  }
+  atualizarPreviaAjuste();
+  renderizarReposicao();
+  renderizarHistorico();
+}
+
+/* ----- 4. tela de contas a receber + fluxo ----- */
+function renderizarFluxoPrevisto() {
+  const u = usuarioAtual(); const el = $('fluxoPrevisto'); if (!u || !el) return;
+  const f = fluxoPrevisto(u, hojeISO(), 30);
+  el.innerHTML = '<div class="grid-cards">' +
+    '<div class="card"><strong>A receber (fiado)</strong><div class="numero" style="font-size:22px;font-weight:800;color:var(--teal)">' + BRL(f.receber) + '</div><div class="meta">' + f.qtdReceber + ' venda(s) vencendo até ' + formatarDataBR(f.ate) + ' (inclui vencido)</div></div>' +
+    '<div class="card"><strong>A pagar</strong><div class="numero" style="font-size:22px;font-weight:800;color:var(--perigo)">' + BRL(f.pagar) + '</div><div class="meta">' + f.qtdPagar + ' conta(s) vencendo até ' + formatarDataBR(f.ate) + ' (inclui vencida)</div></div>' +
+    '<div class="card"><strong>Saldo previsto</strong><div class="numero" style="font-size:22px;font-weight:800;color:' + (f.saldo >= 0 ? 'var(--teal)' : 'var(--perigo)') + '">' + BRL(f.saldo) + '</div><div class="meta">receber − pagar nos próximos 30 dias</div></div>' +
+    '</div>';
+}
+function renderizarReceber() {
+  const u = usuarioAtual(); const el = $('listaReceber'); if (!u || !el) return;
+  const r = resumoReceber(u);
+  const resumo = $('resumoReceber');
+  if (resumo) resumo.innerHTML = '<div class="grid-cards">' +
+    '<div class="card"><strong>Fiado em aberto</strong><div class="preco">' + BRL(r.saldo) + '</div><div class="meta">' + r.qtd + ' venda(s)</div></div>' +
+    '<div class="card"><strong>Fiado vencido</strong><div class="preco ' + (r.qtdVencido ? 'estoque-baixo' : '') + '">' + BRL(r.vencido) + '</div><div class="meta">' + r.qtdVencido + ' venda(s)' + (r.qtdVencido ? ' — ⚠ cobrar' : '') + '</div></div>' +
+    '</div>' + (r.clientes.length ? '<h3 style="margin-top:12px">Saldo por cliente</h3>' + r.clientes.slice(0, 10).map(c =>
+      '<div class="produto"><div class="info"><strong>' + esc(c.nome) + '</strong><div class="meta">' + (c.telefone ? esc(c.telefone) + ' · ' : '') + c.vendas + ' venda(s) em aberto</div></div><div class="preco">' + BRL(c.saldo) + '</div></div>').join('') : '');
+  const abertos = fiadosAbertos(u);
+  el.innerHTML = abertos.length ? abertos.map(v => {
+    const saldo = saldoFiado(v);
+    const vencido = fiadoVencido(v);
+    return '<div class="produto"><div class="info">' +
+      '<strong>' + esc((v.cliente && v.cliente.nome) || 'Sem cliente') + '</strong> ' +
+      '<span class="badge ' + (vencido ? 'vencida' : 'pendente') + '">' + (vencido ? '⚠ Vencido' : 'Em aberto') + '</span>' +
+      '<div class="meta">Compra ' + formatarDataBR(v.data) + ' · vence ' + formatarDataBR(vencimentoFiado(v)) + ' · total ' + BRL(v.total) + ' · saldo <strong>' + BRL(saldo) + '</strong>' +
+      (v.cliente && v.cliente.telefone ? ' · ' + esc(v.cliente.telefone) : '') + '</div>' +
+      itensDaVenda(v).map(it => '<div class="meta">• ' + esc(it.nome) + ' × ' + (it.qtdItens || it.quantidade || 0) + '</div>').join('') +
+      pagamentosFiadoDe(v).map(pg => '<div class="meta">Pagamento: ' + BRL(pg.valor) + ' em ' + formatarDataBR(pg.data) + ' (' + esc(pg.formaPagamento || 'Pix') + ')</div>').join('') +
+      '<div class="linha" style="flex-wrap:wrap;gap:6px;margin-top:8px;align-items:end">' +
+      '<label style="margin:0">Receber (R$)<input type="number" min="0" step="0.01" value="' + saldo.toFixed(2) + '" id="receberValor-' + v.id + '" style="width:120px"></label>' +
+      '<label style="margin:0">Data<input type="date" value="' + hojeISO() + '" id="receberData-' + v.id + '" style="width:160px"></label>' +
+      '<label style="margin:0">Forma<select id="receberForma-' + v.id + '" style="width:auto"><option>Pix</option><option>Dinheiro</option><option>Cartão de débito</option><option>Cartão de crédito</option><option>Outro</option></select></label>' +
+      '<button class="btn peq" data-receber-fiado="' + v.id + '">Registrar recebimento</button>' +
+      (v.cliente && v.cliente.telefone ? '<button class="btn sec peq" data-lembrete-receber="' + v.id + '">Lembrete WhatsApp</button>' : '') +
+      '</div></div><div class="preco">' + BRL(saldo) + '</div></div>';
+  }).join('') : '<p class="sub">Nenhum fiado em aberto. Venda no fiado aparece aqui com vencimento e saldo.</p>';
+  el.querySelectorAll('[data-receber-fiado]').forEach(b => b.onclick = () => {
+    const id = b.dataset.receberFiado;
+    b.disabled = true;
+    const r2 = registrarPagamentoFiado(id, {
+      valor: (($('receberValor-' + id) || {}).value),
+      data: (($('receberData-' + id) || {}).value),
+      formaPagamento: (($('receberForma-' + id) || {}).value)
+    });
+    if (r2.erro) { b.disabled = false; return alert(r2.erro); }
+    renderizarContas();
+    alert(r2.saldo > 0 ? 'Recebimento registrado. Saldo restante: ' + BRL(r2.saldo) : '✅ Fiado quitado.');
+  });
+  el.querySelectorAll('[data-lembrete-receber]').forEach(b => b.onclick = () => {
+    const v = u.vendas.find(x => x.id === b.dataset.lembreteReceber);
+    if (v) window.open(linkLembreteFiado(v), '_blank');
+  });
+}
+
+/* ----- 5. fechamento de caixa ----- */
+function resumoCaixaDia(u, data) {
+  const ref = dataValidaISO(data) ? data : hojeISO();
+  const totais = { Pix: 0, Dinheiro: 0, 'Cartão de débito': 0, 'Cartão de crédito': 0, Outro: 0 };
+  let fiadoVendido = 0, qtdVendas = 0;
+  (u.vendas || []).forEach(v => {
+    if (v.data === ref) {
+      qtdVendas++;
+      if (v.pagamento === 'Fiado') fiadoVendido += v.total || 0;
+      else {
+        const forma = totais[v.pagamento] != null ? v.pagamento : 'Outro';
+        totais[forma] += v.total || 0;
+      }
+    }
+    pagamentosFiadoDe(v).forEach(pg => {
+      if (pg.data === ref) {
+        const forma = totais[pg.formaPagamento] != null ? pg.formaPagamento : 'Outro';
+        totais[forma] += pg.valor || 0;
+      }
+    });
+  });
+  Object.keys(totais).forEach(k => { totais[k] = Math.round(totais[k] * 100) / 100; });
+  const recebido = Math.round(Object.values(totais).reduce((s, x) => s + x, 0) * 100) / 100;
+  return { data: ref, totais, recebido, fiadoVendido: Math.round(fiadoVendido * 100) / 100, qtdVendas };
+}
+function salvarFechamentoCaixa(dados) {
+  const u = usuarioAtual(); if (!u) return { erro: 'Entre na conta primeiro.' };
+  dados = dados || {};
+  if (!dataValidaISO(dados.data)) return { erro: 'Informe a data do fechamento.' };
+  if (dados.dinheiroContado == null || dados.dinheiroContado === '' || !isFinite(parseFloat(String(dados.dinheiroContado).replace(',', '.'))))
+    return { erro: 'Informe o dinheiro contado na gaveta (pode ser 0).' };
+  const contado = dinheiro(dados.dinheiroContado);
+  if (contado < 0) return { erro: 'Dinheiro contado não pode ser negativo.' };
+  const sangrias = [];
+  for (const sg of (Array.isArray(dados.sangrias) ? dados.sangrias : [])) {
+    const valor = dinheiro(sg.valor);
+    if (!(valor > 0)) return { erro: 'Sangria/despesa precisa de valor maior que zero.' };
+    sangrias.push({ id: sg.id || uid(), descricao: String(sg.descricao || 'Sangria/despesa').trim().slice(0, 200) || 'Sangria/despesa', valor });
+  }
+  const lista = fechamentosDe(u);
+  const existente = lista.find(f => f.data === dados.data);
+  if (existente && !dados.confirmarAtualizar)
+    return { erro: 'Já existe fechamento em ' + formatarDataBR(dados.data) + '. Confirme para atualizar sem duplicar.', precisaConfirmacao: true, existente };
+  const resumo = resumoCaixaDia(u, dados.data);
+  const totalSangrias = Math.round(sangrias.reduce((s, x) => s + x.valor, 0) * 100) / 100;
+  const esperado = Math.round((resumo.totais.Dinheiro - totalSangrias) * 100) / 100;
+  const fechamento = existente || { id: uid(), criadoEm: new Date().toISOString() };
+  Object.assign(fechamento, {
+    data: dados.data, atualizadoEm: new Date().toISOString(),
+    totais: resumo.totais, recebido: resumo.recebido, fiadoVendido: resumo.fiadoVendido, qtdVendas: resumo.qtdVendas,
+    sangrias, totalSangrias, dinheiroEsperado: esperado, dinheiroContado: contado,
+    diferenca: Math.round((contado - esperado) * 100) / 100,
+    observacao: String(dados.observacao || '').trim().slice(0, 500), ...carimboOperador(u)
+  });
+  if (!existente) lista.push(fechamento);
+  salvarDB();
+  return { fechamento, atualizado: !!existente };
+}
+function renderizarResumoCaixa() {
+  const u = usuarioAtual(); const el = $('resumoCaixa'); if (!u || !el) return;
+  const data = (($('caixaData') || {}).value) || hojeISO();
+  const r = resumoCaixaDia(u, data);
+  const totalSangrias = Math.round(caixaSangriasTemp.reduce((s, x) => s + (x.valor || 0), 0) * 100) / 100;
+  const esperado = Math.round((r.totais.Dinheiro - totalSangrias) * 100) / 100;
+  const contadoTxt = (($('caixaContado') || {}).value);
+  const temContado = contadoTxt !== '' && contadoTxt != null && isFinite(parseFloat(String(contadoTxt).replace(',', '.')));
+  const diferenca = temContado ? Math.round((dinheiro(contadoTxt) - esperado) * 100) / 100 : null;
+  el.innerHTML = '<div class="grid-cards">' +
+    Object.entries(r.totais).map(([forma, valor]) =>
+      '<div class="card"><strong>' + esc(forma) + '</strong><div class="preco">' + BRL(valor) + '</div></div>').join('') +
+    '<div class="card"><strong>Recebido no dia</strong><div class="preco">' + BRL(r.recebido) + '</div><div class="meta">' + r.qtdVendas + ' venda(s) · fiado vendido (fora do caixa): ' + BRL(r.fiadoVendido) + '</div></div>' +
+    '</div>' +
+    '<p style="margin-top:10px">Dinheiro esperado na gaveta: <strong>' + BRL(esperado) + '</strong> (dinheiro ' + BRL(r.totais.Dinheiro) + ' − sangrias/despesas ' + BRL(totalSangrias) + ')' +
+    (diferenca != null ? '<br>Diferença: <strong class="' + (diferenca === 0 ? '' : 'estoque-baixo') + '">' + BRL(diferenca) + '</strong>' +
+      (diferenca === 0 ? ' — caixa bateu ✅' : diferenca > 0 ? ' — sobrou dinheiro' : ' — faltou dinheiro') : '<br><span class="meta">Informe o dinheiro contado para ver a diferença.</span>') + '</p>';
+  const ls = $('listaSangrias');
+  if (ls) {
+    ls.innerHTML = caixaSangriasTemp.length ? caixaSangriasTemp.map((sg, i) =>
+      '<div class="produto"><div class="info"><strong>' + esc(sg.descricao) + '</strong></div><div class="preco">− ' + BRL(sg.valor) + '</div>' +
+      '<button class="btn sec peq" data-remover-sangria="' + i + '">Remover</button></div>').join('')
+      : '<p class="sub">Nenhuma sangria/despesa em dinheiro neste fechamento.</p>';
+    ls.querySelectorAll('[data-remover-sangria]').forEach(b => b.onclick = () => {
+      caixaSangriasTemp.splice(+b.dataset.removerSangria, 1);
+      renderizarResumoCaixa();
+    });
+  }
+}
+function renderizarCaixa() {
+  const u = usuarioAtual(); if (!u) return;
+  garantirFase1(u);
+  const campoData = $('caixaData');
+  if (campoData && !campoData.value) campoData.value = hojeISO();
+  const data = campoData ? campoData.value : hojeISO();
+  if (caixaDataCarregada !== data) {
+    caixaDataCarregada = data;
+    const existente = fechamentosDe(u).find(f => f.data === data);
+    caixaSangriasTemp = existente ? (existente.sangrias || []).map(sg => ({ ...sg })) : [];
+    if ($('caixaContado')) $('caixaContado').value = existente ? existente.dinheiroContado : '';
+    if ($('caixaObservacao')) $('caixaObservacao').value = existente ? (existente.observacao || '') : '';
+  }
+  renderizarResumoCaixa();
+  const el = $('listaFechamentos'); if (!el) return;
+  const lista = fechamentosDe(u).slice().sort((a, b) => String(b.data).localeCompare(String(a.data)));
+  el.innerHTML = lista.length ? lista.map(f =>
+    '<div class="produto"><div class="info"><strong>' + formatarDataBR(f.data) + '</strong>' +
+    '<div class="meta">Recebido ' + BRL(f.recebido) + ' · dinheiro esperado ' + BRL(f.dinheiroEsperado) + ' · contado ' + BRL(f.dinheiroContado) +
+    ' · diferença <strong class="' + (f.diferenca ? 'estoque-baixo' : '') + '">' + BRL(f.diferenca) + '</strong>' +
+    (f.totalSangrias ? ' · sangrias ' + BRL(f.totalSangrias) : '') + (f.observacao ? ' · ' + esc(f.observacao) : '') + '</div></div>' +
+    '<button class="btn sec peq" data-carregar-caixa="' + esc(f.data) + '">Abrir</button></div>').join('')
+    : '<p class="sub">Nenhum fechamento salvo ainda. Confira a gaveta e salve o primeiro.</p>';
+  el.querySelectorAll('[data-carregar-caixa]').forEach(b => b.onclick = () => {
+    if ($('caixaData')) $('caixaData').value = b.dataset.carregarCaixa;
+    caixaDataCarregada = '';
+    renderizarCaixa();
+  });
+}
+
+/* ----- 6. relatórios para decidir ----- */
+function receitaItensVenda(v) {
+  const itens = itensDaVenda(v);
+  const bruto = itens.reduce((s, it) => s + (it.total != null ? it.total : (it.precoUnit || 0) * (it.qtdItens || it.quantidade || 0)), 0);
+  const fator = bruto > 0 ? (v.total || 0) / bruto : 1;
+  return itens.map(it => {
+    const receita = Math.round((it.total != null ? it.total : (it.precoUnit || 0) * (it.qtdItens || it.quantidade || 0)) * fator * 100) / 100;
+    return { ...it, receita };
+  });
+}
+function serieReceita30Dias(u, fim) {
+  const ref = dataValidaISO(fim) ? fim : hojeISO();
+  const dias = [];
+  for (let i = 29; i >= 0; i--) dias.push({ data: somarDiasISO(ref, -i), receita: 0, vendas: 0 });
+  const mapa = {}; dias.forEach(d => { mapa[d.data] = d; });
+  (u.vendas || []).forEach(v => {
+    if (mapa[v.data]) { mapa[v.data].receita = Math.round((mapa[v.data].receita + (v.total || 0)) * 100) / 100; mapa[v.data].vendas++; }
+  });
+  return dias;
+}
+function comparativoPeriodo(u, ini, fim) {
+  const refIni = dataValidaISO(ini) ? ini : hojeISO();
+  const refFim = dataValidaISO(fim) ? fim : refIni;
+  const tamanho = Math.max(1, diasEntreISO(refIni, refFim) + 1);
+  const antFim = somarDiasISO(refIni, -1);
+  const antIni = somarDiasISO(antFim, -(tamanho - 1));
+  const atual = (u.vendas || []).filter(v => v.data >= refIni && v.data <= refFim);
+  const anterior = (u.vendas || []).filter(v => v.data >= antIni && v.data <= antFim);
+  const resumo = lista => {
+    const lucro = lucroPeriodo(u, lista);
+    return { receita: lucro.receita, vendas: lista.length, lucro: lucro.lucro };
+  };
+  const a = resumo(atual), b = resumo(anterior);
+  const variacao = (x, y) => y ? Math.round(((x - y) / Math.abs(y)) * 1000) / 10 : null;
+  return {
+    atual: { ...a, ini: refIni, fim: refFim },
+    anterior: { ...b, ini: antIni, fim: antFim },
+    variacao: { receita: variacao(a.receita, b.receita), vendas: variacao(a.vendas, b.vendas), lucro: variacao(a.lucro, b.lucro) }
+  };
+}
+function curvaABC(u, vendas) {
+  const mapa = {};
+  (vendas || []).forEach(v => receitaItensVenda(v).forEach(it => {
+    const k = it.produtoId || it.nome || 'Produto';
+    if (!mapa[k]) mapa[k] = { produtoId: it.produtoId || null, nome: it.nome || 'Produto', quantidade: 0, receita: 0 };
+    mapa[k].quantidade += it.quantidade || 0;
+    mapa[k].receita = Math.round((mapa[k].receita + it.receita) * 100) / 100;
+  }));
+  const lista = Object.values(mapa).sort((a, b) => b.receita - a.receita);
+  const total = lista.reduce((s, x) => s + x.receita, 0);
+  let acumulado = 0;
+  lista.forEach(x => {
+    acumulado += x.receita;
+    x.participacao = total ? Math.round((x.receita / total) * 1000) / 10 : 0;
+    x.acumulado = total ? Math.round((acumulado / total) * 1000) / 10 : 0;
+    x.classe = x.acumulado <= 80 ? 'A' : x.acumulado <= 95 ? 'B' : 'C';
+  });
+  return lista;
+}
+function giroEParados(u, hoje) {
+  const ref = dataValidaISO(hoje) ? hoje : hojeISO();
+  const inicio30 = somarDiasISO(ref, -29);
+  const inicio90 = somarDiasISO(ref, -89);
+  const porProduto = {};
+  (u.vendas || []).forEach(v => {
+    if (!v.data || v.data > ref) return;
+    itensDaVenda(v).forEach(it => {
+      if (!it.produtoId) return;
+      if (!porProduto[it.produtoId]) porProduto[it.produtoId] = { ultimaVenda: '', qtd30: 0, qtd90: 0 };
+      const m = porProduto[it.produtoId];
+      if (v.data > m.ultimaVenda) m.ultimaVenda = v.data;
+      if (v.data >= inicio30) m.qtd30 += it.quantidade || 0;
+      if (v.data >= inicio90) m.qtd90 += it.quantidade || 0;
+    });
+  });
+  const lista = (u.produtos || []).map(p => {
+    const m = porProduto[p.id] || { ultimaVenda: '', qtd30: 0, qtd90: 0 };
+    const diasSemVenda = m.ultimaVenda ? diasEntreISO(m.ultimaVenda, ref) : null;
+    return {
+      produtoId: p.id, nome: p.nome, estoque: p.estoque || 0,
+      ultimaVenda: m.ultimaVenda || null, diasSemVenda, qtd30: m.qtd30, qtd90: m.qtd90,
+      valorParadoCusto: Math.round(custoUnitarioEstoque(p) * (p.estoque || 0) * 100) / 100
+    };
+  });
+  const parados = lista.filter(x => x.estoque > 0 && (x.diasSemVenda == null || x.diasSemVenda >= 60))
+    .sort((a, b) => b.valorParadoCusto - a.valorParadoCusto);
+  return { lista, parados };
+}
+function margensAgrupadas(u, vendas) {
+  const grupos = { produto: {}, categoria: {}, canal: {} };
+  const somar = (mapa, chave, receita, custo, qtd) => {
+    if (!mapa[chave]) mapa[chave] = { nome: chave, receita: 0, custo: 0, quantidade: 0 };
+    mapa[chave].receita = Math.round((mapa[chave].receita + receita) * 100) / 100;
+    mapa[chave].custo = Math.round((mapa[chave].custo + custo) * 100) / 100;
+    mapa[chave].quantidade += qtd || 0;
+  };
+  (vendas || []).forEach(v => receitaItensVenda(v).forEach(it => {
+    const p = it.produtoId ? u.produtos.find(x => x.id === it.produtoId) : null;
+    const custoUnit = it.custoUnit != null ? it.custoUnit : (p ? custoUnitarioEstoque(p) : 0);
+    const custo = Math.round(custoUnit * (it.quantidade || 0) * 100) / 100;
+    somar(grupos.produto, it.nome || 'Produto', it.receita, custo, it.quantidade);
+    somar(grupos.categoria, (p && p.categoria) || 'Sem categoria', it.receita, custo, it.quantidade);
+    somar(grupos.canal, v.canal || 'Sem canal', it.receita, custo, it.quantidade);
+  }));
+  const finalizar = mapa => Object.values(mapa).map(x => ({
+    ...x,
+    lucro: Math.round((x.receita - x.custo) * 100) / 100,
+    margemPct: x.receita ? Math.round(((x.receita - x.custo) / x.receita) * 1000) / 10 : 0
+  })).sort((a, b) => b.receita - a.receita);
+  return { produto: finalizar(grupos.produto), categoria: finalizar(grupos.categoria), canal: finalizar(grupos.canal) };
+}
+function relatorioDecisaoHTML(u, ini, fim, vendas) {
+  const serie = serieReceita30Dias(u, fim);
+  const max = Math.max(1, ...serie.map(d => d.receita));
+  const comp = comparativoPeriodo(u, ini, fim);
+  const abc = curvaABC(u, vendas);
+  const giro = giroEParados(u, fim);
+  const margens = margensAgrupadas(u, vendas);
+  const pct = v => v == null ? '—' : (v > 0 ? '+' : '') + String(v).replace('.', ',') + '%';
+  const classeDelta = v => v == null || v === 0 ? '' : v > 0 ? 'delta-positivo' : 'delta-negativo';
+  const tabelaMargem = (titulo, lista, limite) => lista.length
+    ? '<h3>' + esc(titulo) + '</h3><div class="tabela-rolavel"><table><tr><th>Nome</th><th>Receita</th><th>Custo</th><th>Lucro</th><th>Margem</th></tr>' +
+      lista.slice(0, limite || 10).map(x => '<tr><td>' + esc(x.nome) + '</td><td>' + BRL(x.receita) + '</td><td>' + BRL(x.custo) + '</td><td>' + BRL(x.lucro) + '</td><td>' + String(x.margemPct).replace('.', ',') + '%</td></tr>').join('') + '</table></div>'
+    : '';
+  return '<h3>Receita dos últimos 30 dias</h3>' +
+    '<div class="grafico30" role="img" aria-label="Gráfico de receita diária dos últimos 30 dias">' +
+    serie.map((d, i) => '<div class="coluna" title="' + formatarDataBR(d.data) + ': ' + BRL(d.receita) + ' (' + d.vendas + ' venda(s))">' +
+      '<div class="barra-dia" style="height:' + Math.max(2, Math.round(d.receita / max * 100)) + '%"></div>' +
+      '<div class="dia">' + (i % 5 === 0 || i === serie.length - 1 ? d.data.slice(8) : '') + '</div></div>').join('') + '</div>' +
+    '<p class="meta">De ' + formatarDataBR(serie[0].data) + ' a ' + formatarDataBR(serie[serie.length - 1].data) + ' · maior dia: ' + BRL(max === 1 && !serie.some(d => d.receita) ? 0 : max) + '</p>' +
+    '<h3>Comparativo com o período anterior</h3>' +
+    '<div class="tabela-rolavel"><table><tr><th></th><th>Atual<br>' + formatarDataBR(comp.atual.ini) + ' a ' + formatarDataBR(comp.atual.fim) + '</th><th>Anterior<br>' + formatarDataBR(comp.anterior.ini) + ' a ' + formatarDataBR(comp.anterior.fim) + '</th><th>Variação</th></tr>' +
+    '<tr><td>Receita</td><td>' + BRL(comp.atual.receita) + '</td><td>' + BRL(comp.anterior.receita) + '</td><td class="' + classeDelta(comp.variacao.receita) + '">' + pct(comp.variacao.receita) + '</td></tr>' +
+    '<tr><td>Nº de vendas</td><td>' + comp.atual.vendas + '</td><td>' + comp.anterior.vendas + '</td><td class="' + classeDelta(comp.variacao.vendas) + '">' + pct(comp.variacao.vendas) + '</td></tr>' +
+    '<tr><td>Lucro estimado</td><td>' + BRL(comp.atual.lucro) + '</td><td>' + BRL(comp.anterior.lucro) + '</td><td class="' + classeDelta(comp.variacao.lucro) + '">' + pct(comp.variacao.lucro) + '</td></tr></table></div>' +
+    (abc.length ? '<h3>Curva ABC por receita (período)</h3><p class="sub">A = produtos que somam até 80% da receita · B = até 95% · C = restante.</p>' +
+      '<div class="tabela-rolavel"><table><tr><th>Classe</th><th>Produto</th><th>Qtd</th><th>Receita</th><th>%</th><th>Acumulado</th></tr>' +
+      abc.slice(0, 15).map(x => '<tr><td><strong>' + x.classe + '</strong></td><td>' + esc(x.nome) + '</td><td>' + x.quantidade + '</td><td>' + BRL(x.receita) + '</td><td>' + String(x.participacao).replace('.', ',') + '%</td><td>' + String(x.acumulado).replace('.', ',') + '%</td></tr>').join('') + '</table></div>'
+      : '<h3>Curva ABC por receita (período)</h3><p class="sub">Sem vendas no período para montar a curva.</p>') +
+    '<h3>Produtos parados (sem venda há 60 dias ou mais)</h3>' +
+    (giro.parados.length ? '<div class="tabela-rolavel"><table><tr><th>Produto</th><th>Estoque</th><th>Última venda</th><th>Sem vender</th><th>Valor parado (custo)</th></tr>' +
+      giro.parados.slice(0, 15).map(x => '<tr><td>' + esc(x.nome) + '</td><td>' + x.estoque + '</td><td>' + (x.ultimaVenda ? formatarDataBR(x.ultimaVenda) : 'nunca vendeu') + '</td><td>' + (x.diasSemVenda == null ? '—' : x.diasSemVenda + ' dias' + (x.diasSemVenda >= 90 ? ' ⚠ 90+' : '')) + '</td><td>' + BRL(x.valorParadoCusto) + '</td></tr>').join('') + '</table></div>' +
+      '<p class="meta">Total parado a custo: <strong>' + BRL(Math.round(giro.parados.reduce((s, x) => s + x.valorParadoCusto, 0) * 100) / 100) + '</strong> em ' + giro.parados.length + ' produto(s).</p>'
+      : '<p class="sub">Nenhum produto com estoque parado há 60 dias ou mais. Giro saudável.</p>') +
+    tabelaMargem('Margem por produto (período)', margens.produto, 10) +
+    tabelaMargem('Margem por categoria (período)', margens.categoria, 10) +
+    tabelaMargem('Margem por canal/feira (período)', margens.canal, 10);
+}
+
+/* ----- eventos da fase 1 ----- */
+async function copiarTexto(texto) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(texto); return true; }
+  } catch (e) {}
+  if (typeof prompt === 'function') prompt('Copie a lista:', texto);
+  return false;
+}
+function ligarEventosFase1() {
+  const ligar = (id, evento, fn) => { const el = $(id); if (el) el.addEventListener(evento, fn); };
+  ['ajusteProduto', 'ajusteTipo', 'ajusteQtd'].forEach(id => { ligar(id, 'change', atualizarPreviaAjuste); ligar(id, 'input', atualizarPreviaAjuste); });
+  const btnAjuste = $('btnAplicarAjusteEstoque');
+  if (btnAjuste) btnAjuste.onclick = () => {
+    const dados = {
+      produtoId: ($('ajusteProduto') || {}).value, tipo: ($('ajusteTipo') || {}).value,
+      quantidade: ($('ajusteQtd') || {}).value, motivo: ($('ajusteMotivo') || {}).value
+    };
+    const previa = (($('ajustePrevia') || {}).textContent) || '';
+    if (!confirm('Aplicar este ajuste de estoque?\n' + previa)) return;
+    btnAjuste.disabled = true;
+    const r = aplicarAjusteEstoque(dados);
+    btnAjuste.disabled = false;
+    if (r.erro) return mostrarMsg($('msgAjusteEstoque'), r.erro, 'erro');
+    if ($('ajusteMotivo')) $('ajusteMotivo').value = '';
+    renderizarEstoque(); renderizarCatalogo();
+    mostrarMsg($('msgAjusteEstoque'), '✅ Estoque de ' + r.produto.nome + ': ' + r.antes + ' → ' + r.depois + ' un. Registrado no histórico.', 'ok');
+  };
+  ligar('historicoBusca', 'input', renderizarHistorico);
+  ligar('historicoTipo', 'change', renderizarHistorico);
+  const btnWhats = $('btnReposicaoWhats');
+  if (btnWhats) btnWhats.onclick = () => {
+    const grupos = gruposReposicaoDaTela();
+    if (!grupos.length) return mostrarMsg($('msgReposicao'), 'Nada para repor: a lista está vazia (ou todas as quantidades estão zeradas).', 'aviso');
+    window.open(linkWhatsReposicao(grupos), '_blank');
+  };
+  const btnCopiar = $('btnReposicaoCopiar');
+  if (btnCopiar) btnCopiar.onclick = async () => {
+    const grupos = gruposReposicaoDaTela();
+    if (!grupos.length) return mostrarMsg($('msgReposicao'), 'Nada para repor: a lista está vazia (ou todas as quantidades estão zeradas).', 'aviso');
+    const copiou = await copiarTexto(textoReposicao(grupos));
+    mostrarMsg($('msgReposicao'), copiou ? '✅ Lista de reposição copiada.' : 'Lista pronta na janela para copiar.', 'ok');
+  };
+  const btnImprimir = $('btnReposicaoImprimir');
+  if (btnImprimir) btnImprimir.onclick = () => {
+    const grupos = gruposReposicaoDaTela();
+    if (!grupos.length) return mostrarMsg($('msgReposicao'), 'Nada para repor: a lista está vazia (ou todas as quantidades estão zeradas).', 'aviso');
+    imprimirHTML(reposicaoImpressaoHTML(grupos));
+  };
+  ligar('caixaData', 'change', () => { caixaDataCarregada = ''; renderizarCaixa(); });
+  ligar('caixaContado', 'input', renderizarResumoCaixa);
+  const btnSangria = $('btnAdicionarSangria');
+  if (btnSangria) btnSangria.onclick = () => {
+    const valor = dinheiro(($('sangriaValor') || {}).value);
+    if (!(valor > 0)) return mostrarMsg($('msgCaixa'), 'Informe o valor da sangria/despesa.', 'erro');
+    caixaSangriasTemp.push({ id: uid(), descricao: (($('sangriaDescricao') || {}).value || '').trim() || 'Sangria/despesa', valor });
+    if ($('sangriaDescricao')) $('sangriaDescricao').value = '';
+    if ($('sangriaValor')) $('sangriaValor').value = '';
+    mostrarMsg($('msgCaixa'), '', '');
+    renderizarResumoCaixa();
+  };
+  const btnTopoOp = $('btnOperadorTopo');
+  if (btnTopoOp) btnTopoOp.onclick = () => {
+    const u = usuarioAtual(); if (!u) return;
+    const ativos = operadoresAtivos(u); if (!ativos.length) return;
+    const atual = operadorAtual(u);
+    const idx = ativos.findIndex(o => atual && o.id === atual.id);
+    const proximo = ativos[(idx + 1) % ativos.length];
+    selecionarOperador(proximo.id);
+    renderizarOperadores(); renderizarInicio();
+    alert('Operador neste aparelho: ' + proximo.nome);
+  };
+  const btnAddOp = $('btnAdicionarOperador');
+  if (btnAddOp) btnAddOp.onclick = () => {
+    const r = adicionarOperador({ nome: ($('operadorNome') || {}).value, cor: ($('operadorCor') || {}).value });
+    if (r.erro) return mostrarMsg($('msgOperador'), r.erro, 'erro');
+    if ($('operadorNome')) $('operadorNome').value = '';
+    renderizarOperadores();
+    mostrarMsg($('msgOperador'), '✅ Operador cadastrado: ' + r.operador.nome + '.', 'ok');
+  };
+  ligar('relOperador', 'change', () => gerarRelatorio());
+  const btnCaixa = $('btnSalvarCaixa');
+  if (btnCaixa) btnCaixa.onclick = () => {
+    const dados = {
+      data: ($('caixaData') || {}).value, dinheiroContado: ($('caixaContado') || {}).value,
+      sangrias: caixaSangriasTemp, observacao: ($('caixaObservacao') || {}).value, confirmarAtualizar: false
+    };
+    btnCaixa.disabled = true;
+    let r = salvarFechamentoCaixa(dados);
+    if (r.precisaConfirmacao) {
+      if (confirm(r.erro)) r = salvarFechamentoCaixa({ ...dados, confirmarAtualizar: true });
+      else { btnCaixa.disabled = false; return mostrarMsg($('msgCaixa'), 'Fechamento não alterado.', 'aviso'); }
+    }
+    btnCaixa.disabled = false;
+    if (r.erro) return mostrarMsg($('msgCaixa'), r.erro, 'erro');
+    caixaDataCarregada = '';
+    renderizarCaixa();
+    mostrarMsg($('msgCaixa'), '✅ Fechamento de ' + formatarDataBR(r.fechamento.data) + (r.atualizado ? ' atualizado' : ' salvo') +
+      ': esperado ' + BRL(r.fechamento.dinheiroEsperado) + ', contado ' + BRL(r.fechamento.dinheiroContado) +
+      ', diferença ' + BRL(r.fechamento.diferenca) + '.', 'ok');
+  };
+}
+
 
 /* ---------- planos ---------- */
 const PLANOS = {
@@ -2161,7 +3172,7 @@ function salvarAjustes() {
 /* ---------- servidor e migração de dados ---------- */
 function exportarBackup() {
   const u = usuarioAtual();
-  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null };
+  const dados = { app: 'NVPrint3d Comercial', versao: 1, exportadoEm: new Date().toISOString(), usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u), operadores: garantirOperadores(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null };
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -2176,7 +3187,7 @@ function importarBackup(arquivo) {
       if (!dados.produtos || !dados.vendas) throw new Error('formato inválido');
       const u = usuarioAtual();
       if (!confirm('Restaurar o backup? Os dados atuais (produtos, vendas e ajustes) serão substituídos.')) return;
-      u.produtos = dados.produtos; u.vendas = dados.vendas; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
+      u.produtos = dados.produtos; u.vendas = dados.vendas; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.movimentacoesEstoque = dados.movimentacoesEstoque || []; u.fechamentosCaixa = dados.fechamentosCaixa || []; u.operadores = dados.operadores || []; garantirOperadores(u); u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
       if (dados.ajustes) u.ajustes = dados.ajustes;
       salvarDB(); carregarAjustesNaTela(); renderizarCatalogo();
       mostrarMsg($('msgServidor'), 'Backup restaurado: ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s).', 'ok');
@@ -2212,7 +3223,7 @@ function garantirDrive(u) {
 function montarPayloadDrive(revision) {
   const u = usuarioAtual();
   return { app: 'NVPrint3d Comercial', versao: 2, exportadoEm: new Date().toISOString(),
-    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
+    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u), operadores: garantirOperadores(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
     plano: u.plano, planoAte: u.planoAte,
     sync: { revision, updatedAt: new Date().toISOString(), deviceId: (localStorage.getItem('nvprint3d_device_id') || (() => { const d = uid(); localStorage.setItem('nvprint3d_device_id', d); return d; })()) } };
 }
@@ -2232,7 +3243,7 @@ window.NVDriveContexto = function () {
       if (!remoto || !Array.isArray(remoto.produtos) || !Array.isArray(remoto.vendas)) throw new Error('Arquivo do Drive inválido.');
       window.__nvAplicandoRemoto = true;
       try {
-        u.produtos = remoto.produtos; u.vendas = remoto.vendas; u.orcamentos = remoto.orcamentos || []; u.contasPagar = remoto.contasPagar || []; u.nfeImportadas = remoto.nfeImportadas || u.nfeImportadas || []; u.ultimaImportacaoNfe = remoto.ultimaImportacaoNfe || null;
+        u.produtos = remoto.produtos; u.vendas = remoto.vendas; u.orcamentos = remoto.orcamentos || []; u.contasPagar = remoto.contasPagar || []; u.movimentacoesEstoque = remoto.movimentacoesEstoque || []; u.fechamentosCaixa = remoto.fechamentosCaixa || []; u.operadores = remoto.operadores || []; garantirOperadores(u); u.nfeImportadas = remoto.nfeImportadas || u.nfeImportadas || []; u.ultimaImportacaoNfe = remoto.ultimaImportacaoNfe || null;
         if (remoto.ajustes) u.ajustes = remoto.ajustes;
         if (remoto.usuario && remoto.usuario.googleSub) u.googleSub = remoto.usuario.googleSub;
         if (remoto.plano) { u.plano = remoto.plano; u.planoAte = remoto.planoAte || null; }
@@ -2295,6 +3306,9 @@ async function recuperarContaDrive() {
       db.usuarios.push(u);
     }
     u.produtos = dados.produtos || []; u.vendas = dados.vendas || [];
+    u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || [];
+    u.movimentacoesEstoque = dados.movimentacoesEstoque || []; u.fechamentosCaixa = dados.fechamentosCaixa || []; u.operadores = dados.operadores || []; garantirOperadores(u);
+    u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;
     if (dados.ajustes) u.ajustes = dados.ajustes;
     if (dados.plano) { u.plano = dados.plano; u.planoAte = dados.planoAte || null; }
     const d = garantirDrive(u);
@@ -2386,6 +3400,7 @@ async function cadastrarCliente() {
 
 /* ---------- inicialização / eventos ---------- */
 function ligarEventos() {
+  ligarEventosFase1();
   document.addEventListener('click', e => {
     const img = e.target && e.target.closest ? e.target.closest('img[data-ampliar]') : null;
     if (img) abrirImagemGrande(img.getAttribute('src'), img.getAttribute('data-ampliar'));
