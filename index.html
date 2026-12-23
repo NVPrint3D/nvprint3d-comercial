@@ -562,6 +562,13 @@
       </div>
 
       <div class="card">
+        <h2>Venda sem estoque</h2>
+        <p class="sub">Os produtos foram cadastrados com <strong>estoque zerado</strong> (notas do ano todo, sem saber o estoque atual) e a regularização vai demorar. Por isso o bloqueio fica <strong>desligado por enquanto</strong>: a venda é permitida e o estoque fica <strong>negativo</strong> (ex.: 0 → -3), mostrando o rombo para regularizar depois — nunca zera em silêncio. O Início e o catálogo destacam os negativos. <strong>Quando o estoque estiver conferido/regularizado, ligue a opção abaixo</strong> e produto sem estoque volta a bloquear a venda.</p>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="ajBloquearVendaSemEstoque" style="width:22px;height:22px"> <strong>Bloquear venda sem estoque</strong> (ligar só depois de regularizar o estoque)</label>
+        <p class="sub">Depois de marcar/desmarcar, toque em “Salvar ajustes” no card Canais de venda acima. A opção fica salva na conta (backup/Drive) e vale nos dois aparelhos.</p>
+      </div>
+
+      <div class="card">
         <h2>Operadores deste aparelho</h2>
         <p class="sub">Perfis internos para saber quem vendeu o quê, sem login novo e sem PIN. A conta Google continua a mesma; <strong>cada aparelho guarda seu operador</strong> (celular do Marco fica Marco, celular da Flávia fica Flávia). Toque no nome no topo para trocar rápido. Desativar não apaga o histórico.</p>
         <div id="listaOperadores"></div>
