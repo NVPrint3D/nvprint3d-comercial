@@ -201,6 +201,18 @@
     const r = await api('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media');
     return r.json();
   }
+  /* v51 Etapa A: leitura de foto separada nvfoto-<id>.json no
+     appDataFolder. Só baixa; nunca apaga nem entra na retenção de
+     backups (nome não casa o padrão de backup). Sem conexão = null. */
+  function nomeFotoDrive(id) { return 'nvfoto-' + String(id || '').replace(/[^A-Za-z0-9_-]/g, '') + '.json'; }
+  async function baixarFoto(id) {
+    if (!conectado() || !id) return null;
+    const arq = await acharArquivo(nomeFotoDrive(id));
+    if (!arq) return null;
+    const dados = await baixarArquivo(arq.id);
+    const dataUrl = typeof dados === 'string' ? dados : (dados && (dados.dataUrl || dados.foto)) || null;
+    return dataUrl && /^data:image\//i.test(dataUrl) ? dataUrl : null;
+  }
   async function enviarArquivo(nome, idExistente, dados, appProperties, parents) {
     const corpo = JSON.stringify(dados);
     if (idExistente && !appProperties) {
@@ -431,7 +443,7 @@
     }, 8000);
   }
 
-  const apiPublica = { ESCOPO, ESCOPO_LOGIN, clientId, definirClientId, configurado, conectado, conectar, entrarComGoogle, desconectar, sincronizar, agendarAuto, decidir, nomeArquivo, nomeBackup, dataDoNomeBackup, backupsParaApagar, listarBackups, backupDiario, criarBackupSeguranca, baixarBackup, ativarPastaBackup, temEscopoBackup, nomeBackupVisivel, nomeUnicoBackup, horaLocalHHMM, PASTA_BACKUP, ESCOPO_BACKUP, baixarPorEmail };
+  const apiPublica = { ESCOPO, ESCOPO_LOGIN, clientId, definirClientId, configurado, conectado, conectar, entrarComGoogle, desconectar, sincronizar, agendarAuto, decidir, nomeArquivo, nomeBackup, dataDoNomeBackup, backupsParaApagar, listarBackups, backupDiario, criarBackupSeguranca, baixarBackup, ativarPastaBackup, temEscopoBackup, nomeBackupVisivel, nomeUnicoBackup, horaLocalHHMM, PASTA_BACKUP, ESCOPO_BACKUP, baixarPorEmail, nomeFotoDrive, baixarFoto };
   global.NVDrive = apiPublica;
   if (typeof module !== 'undefined' && module.exports) module.exports = apiPublica;
 })(typeof window !== 'undefined' ? window : globalThis);

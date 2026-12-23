@@ -14,12 +14,108 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
    Drive e API de imagem (dado não confiável). Só http(s), data:image e blob;
    qualquer outro esquema (javascript:, data:text/html...) vira vazio, e o
    resultado ainda passa por esc() p/ aspas não quebrarem o atributo. */
+const APP_VERSAO = 51;
+const RECURSOS_APP = ['nvfoto-leitura'];
+/* v51 Etapa A fotos: SÓ LEITURA de referência nvfoto:<id> (foto separada
+   no IndexedDB/Drive). Escrita NÃO muda: foto nova continua data: base64
+   como hoje. Referência nunca é apagada por estar em branco/offline. */
+const FOTOS_DB_NOME = 'nvprint3d_fotos_db';
+const FOTO_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+function idFotoReferencia(f) { const m = /^nvfoto:([A-Za-z0-9_-]+)$/.exec(String(f ?? '').trim()); return m ? m[1] : ''; }
+function ehReferenciaFoto(f) { return !!idFotoReferencia(f); }
+function nomeArquivoFotoDrive(id) { return 'nvfoto-' + id + '.json'; }
 function urlFotoSegura(u) {
   const s = String(u ?? '').trim();
+  if (ehReferenciaFoto(s)) return FOTO_PLACEHOLDER; /* válida; hidratação troca pelo data: real */
   if (/^https?:\/\/[^\s"'<>]+$/i.test(s)) return esc(s);
   if (/^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(s)) return esc(s);
   if (/^blob:[^\s"'<>]+$/i.test(s)) return esc(s);
   return '';
+}
+function atributosImgFoto(f) {
+  const id = idFotoReferencia(f);
+  return id ? 'src="' + FOTO_PLACEHOLDER + '" data-nvfoto="' + esc(id) + '"'
+            : 'src="' + urlFotoSegura(f) + '"';
+}
+const fotosCacheMemoria = new Map();
+const fotosResolvendo = new Map();
+let fotosDbPromise = null;
+function abrirFotosDb() {
+  if (fotosDbPromise) return fotosDbPromise;
+  fotosDbPromise = new Promise((res, rej) => {
+    try {
+      const idb = (typeof indexedDB !== 'undefined') ? indexedDB : (typeof window !== 'undefined' ? window.indexedDB : null);
+      if (!idb) return rej(new Error('IndexedDB indisponível'));
+      const req = idb.open(FOTOS_DB_NOME, 1);
+      req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains('fotos')) db.createObjectStore('fotos'); };
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error || new Error('IndexedDB erro'));
+    } catch (e) { rej(e); }
+  }).catch(e => { fotosDbPromise = null; throw e; });
+  return fotosDbPromise;
+}
+async function carregarFotoLocal(id) {
+  if (fotosCacheMemoria.has(id)) return fotosCacheMemoria.get(id);
+  try {
+    const db = await abrirFotosDb();
+    const valor = await new Promise((res, rej) => {
+      const req = db.transaction('fotos', 'readonly').objectStore('fotos').get(id);
+      req.onsuccess = () => res(req.result || null); req.onerror = () => rej(req.error);
+    });
+    const dataUrl = typeof valor === 'string' ? valor : (valor && (valor.dataUrl || valor.foto)) || null;
+    if (dataUrl && /^data:image\//i.test(dataUrl)) { fotosCacheMemoria.set(id, dataUrl); return dataUrl; }
+  } catch (e) { /* sem IndexedDB: segue p/ Drive/placeholder */ }
+  return null;
+}
+async function salvarFotoLocal(id, dataUrl) {
+  if (!id || !/^data:image\//i.test(String(dataUrl || ''))) return false;
+  fotosCacheMemoria.set(id, dataUrl);
+  try {
+    const db = await abrirFotosDb();
+    await new Promise((res, rej) => {
+      const req = db.transaction('fotos', 'readwrite').objectStore('fotos').put(dataUrl, id);
+      req.onsuccess = () => res(true); req.onerror = () => rej(req.error);
+    });
+    return true;
+  } catch (e) { return false; }
+}
+/* Resolve nvfoto: 1x por sessão (cache de promessa): memória → IndexedDB
+   → baixar nvfoto-<id>.json do appDataFolder e guardar local. Offline/sem
+   arquivo devolve null e a referência continua intacta no produto. */
+function resolverFoto(f) {
+  const id = idFotoReferencia(f);
+  if (!id) return Promise.resolve(urlFotoSegura(f) ? String(f).trim() : null);
+  if (fotosCacheMemoria.has(id)) return Promise.resolve(fotosCacheMemoria.get(id));
+  if (fotosResolvendo.has(id)) return fotosResolvendo.get(id);
+  const promessa = (async () => {
+    const local = await carregarFotoLocal(id);
+    if (local) return local;
+    try {
+      const drive = (typeof NVDrive !== 'undefined' && NVDrive) || (typeof window !== 'undefined' && window.NVDrive);
+      if (drive && drive.baixarFoto) {
+        const baixada = await drive.baixarFoto(id);
+        const dataUrl = typeof baixada === 'string' ? baixada : (baixada && (baixada.dataUrl || baixada.foto)) || null;
+        if (dataUrl && /^data:image\//i.test(dataUrl)) { await salvarFotoLocal(id, dataUrl); return dataUrl; }
+      }
+    } catch (e) { /* offline: placeholder, referência preservada */ }
+    return null;
+  })();
+  fotosResolvendo.set(id, promessa);
+  return promessa;
+}
+function hidratarFotosNoDom(raiz) {
+  try {
+    const base = raiz || (typeof document !== 'undefined' ? document : null);
+    if (!base || !base.querySelectorAll) return Promise.resolve(0);
+    const imgs = [...base.querySelectorAll('img[data-nvfoto]')];
+    return Promise.all(imgs.map(async img => {
+      const id = img.dataset ? img.dataset.nvfoto : img.getAttribute('data-nvfoto');
+      const dataUrl = await resolverFoto('nvfoto:' + id);
+      if (dataUrl) { img.src = dataUrl; return 1; }
+      img.title = 'Foto aguardando baixar (sem internet ou arquivo ainda não chegou)';
+      return 0;
+    })).then(r => r.reduce((a, b) => a + b, 0));
+  } catch (e) { return Promise.resolve(0); }
 }
 function mostrarMsg(el, texto, tipo) {
   if (!el) return;
@@ -958,8 +1054,9 @@ function removerFotoAutomaticaProduto(id) {
   salvarDB(); renderizarCatalogo();
 }
 /* Clicar na imagem abre maior (lightbox) — catálogo, vendas, cadastro. */
-function abrirImagemGrande(src, legenda) {
+async function abrirImagemGrande(src, legenda) {
   if (!src || typeof document === 'undefined' || !document.body) return;
+  if (ehReferenciaFoto(src)) { const resolvida = await resolverFoto(src); if (!resolvida) return; src = resolvida; }
   fecharImagemGrande();
   const fundo = document.createElement('div');
   fundo.id = 'lightboxFoto'; fundo.className = 'lightbox-foto';
@@ -975,7 +1072,7 @@ function fecharImagemGrande() {
 }
 function imgAmpliavel(p) {
   const f = fotoPrincipal(p);
-  return f ? `<img loading="lazy" decoding="async" src="${urlFotoSegura(f)}" alt="" class="img-ampliavel" data-ampliar="${esc(p.nome)}" title="Toque para ver maior">`
+  return f ? `<img loading="lazy" decoding="async" ${atributosImgFoto(f)} alt="" class="img-ampliavel" data-ampliar="${esc(p.nome)}" title="Toque para ver maior">`
            : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>';
 }
 /* Estoque mínimo: alerta antes de faltar. Sem o campo, mínimo é 0. */
@@ -1178,6 +1275,7 @@ function renderizarCatalogo() {
     produtosSelecionados.delete(b.dataset.excluir);
     salvarDB(); renderizarCatalogo();
   });
+  hidratarFotosNoDom(el);
 }
 /* ---------- vendas / carrinho ----------
    No catálogo, "🛒 Vender" vai montando o carrinho (salvo na conta,
@@ -1722,12 +1820,13 @@ function renderizarGaleriaForm() {
   const g = $('galeriaProduto');
   g.innerHTML = fotosTemporarias.map((f, i) => `
     <div class="foto ${i === 0 ? 'principal' : ''}">
-      <img loading="lazy" decoding="async" src="${urlFotoSegura(f)}" alt="Foto ${i + 1}" class="img-ampliavel" data-ampliar="Foto ${i + 1}" title="Toque para ver maior">
+      <img loading="lazy" decoding="async" ${atributosImgFoto(f)} alt="Foto ${i + 1}" class="img-ampliavel" data-ampliar="Foto ${i + 1}" title="Toque para ver maior">
       <button class="x" data-remover-foto="${i}" title="Remover">×</button>
       <button class="estrela" data-principal-foto="${i}" title="Tornar principal">${i === 0 ? '★' : '☆'}</button>
     </div>`).join('');
   g.querySelectorAll('[data-remover-foto]').forEach(b => b.onclick = () => { fotosTemporarias.splice(+b.dataset.removerFoto, 1); renderizarGaleriaForm(); });
   g.querySelectorAll('[data-principal-foto]').forEach(b => b.onclick = () => { const f = fotosTemporarias.splice(+b.dataset.principalFoto, 1)[0]; fotosTemporarias.unshift(f); renderizarGaleriaForm(); });
+  hidratarFotosNoDom(g);
 }
 function erroSalvarProduto(campo, idCampo, motivo) {
   const el = idCampo && $(idCampo);
@@ -1836,8 +1935,10 @@ function similaridade(h1, h2) {
   for (let i = 0; i < h1.length; i++) soma += Math.min(h1[i], h2[i]);
   return Math.round(soma * 100);
 }
-function carregarImagemDataUrl(dataUrl) {
-  return new Promise((res, rej) => { const img = new Image(); img.onload = () => res(img); img.onerror = rej; img.src = dataUrl; });
+async function carregarImagemDataUrl(dataUrl) {
+  const resolvida = ehReferenciaFoto(dataUrl) ? await resolverFoto(dataUrl) : dataUrl;
+  if (!resolvida) throw new Error('foto indisponível');
+  return new Promise((res, rej) => { const img = new Image(); img.onload = () => res(img); img.onerror = rej; img.src = resolvida; });
 }
 async function buscarPorFoto(arquivo) {
   const u = usuarioAtual();
@@ -1850,13 +1951,15 @@ async function buscarPorFoto(arquivo) {
   const hBusca = histograma(imgBusca);
   const resultados = [];
   for (const p of comFoto) {
-    const imgP = await carregarImagemDataUrl(p.fotos[0]);
-    resultados.push({ p, sim: similaridade(hBusca, histograma(imgP)) });
+    try {
+      const imgP = await carregarImagemDataUrl(p.fotos[0]);
+      resultados.push({ p, sim: similaridade(hBusca, histograma(imgP)) });
+    } catch (e) { /* foto nvfoto: ainda não baixada: pula sem apagar referência */ }
   }
   resultados.sort((a, b) => b.sim - a.sim);
   el.innerHTML = '<h2>Resultados da busca por foto</h2>' + resultados.slice(0, 5).map(r => `
     <div class="produto">
-      ${fotoPrincipal(r.p) ? `<img loading="lazy" decoding="async" src="${urlFotoSegura(fotoPrincipal(r.p))}" alt="">` : ''}
+      ${fotoPrincipal(r.p) ? `<img loading="lazy" decoding="async" ${atributosImgFoto(fotoPrincipal(r.p))} alt="">` : ''}
       <div class="info"><strong>${esc(r.p.nome)}</strong>
         <div class="preco">${BRL(r.p.preco)}</div>
         <div class="meta">Similaridade: ${r.sim}% · Estoque: ${r.p.estoque} · ${esc(r.p.categoria || '')}</div>
@@ -1864,6 +1967,7 @@ async function buscarPorFoto(arquivo) {
       <button class="btn sec peq" data-ver="${r.p.id}">Ver produto</button>
     </div>`).join('');
   el.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => abrirFormProduto(b.dataset.ver));
+  hidratarFotosNoDom(el);
 }
 
 /* ---------- identificação pela foto ---------- */
@@ -4719,7 +4823,7 @@ function montarDadosBackup(tipo) {
     movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u),
     operadores: garantirOperadores(u), nfeImportadas: u.nfeImportadas || [],
     ultimaImportacaoNfe: u.ultimaImportacaoNfe || null, plano: 'ilimitada', planoAte: null,
-    sync: { revision: garantirDrive(u).baseRevision || 0, updatedAt: agora } };
+    sync: { revision: garantirDrive(u).baseRevision || 0, updatedAt: agora, appVersao: APP_VERSAO, recursos: RECURSOS_APP } };
 }
 /* Aplica dados de backup/snapshot na conta logada, sem trocar a
    identidade dela (e-mail/papel/Google continuam os da sessão). */
@@ -4742,9 +4846,26 @@ function aplicarDadosBackup(dados) {
   if (typeof renderizarContas === 'function') renderizarContas();
   return u;
 }
-function exportarBackup() {
+/* v51: exportação manual reidrata nvfoto: com a foto local disponível;
+   indisponível mantém a referência e conta p/ avisar (nunca apaga). */
+async function reidratarFotosBackup(dados) {
+  let faltando = 0;
+  const produtos = [];
+  for (const p of (dados.produtos || [])) {
+    const fotos = [];
+    for (const f of (p.fotos || [])) {
+      if (ehReferenciaFoto(f)) {
+        const local = await carregarFotoLocal(idFotoReferencia(f));
+        if (local) fotos.push(local); else { fotos.push(f); faltando++; }
+      } else fotos.push(f);
+    }
+    produtos.push({ ...p, fotos });
+  }
+  return { dados: { ...dados, produtos }, faltando };
+}
+async function exportarBackup() {
   const u = usuarioAtual();
-  const dados = montarDadosBackup('arquivo');
+  const { dados, faltando } = await reidratarFotosBackup(montarDadosBackup('arquivo'));
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -4752,7 +4873,8 @@ function exportarBackup() {
   a.click();
   mostrarMsg($('msgBackup') || $('msgServidor'),
     'Backup em arquivo baixado (' + u.produtos.length + ' produto(s), ' + u.vendas.length +
-    ' venda(s)). Guarde fora do Google — sugestão: 1x por mês.', 'ok');
+    ' venda(s)). Guarde fora do Google — sugestão: 1x por mês.' +
+    (faltando ? ' ⚠ ' + faltando + ' foto(s) separada(s) não estavam neste aparelho: a referência foi mantida no arquivo, baixe a foto no app e exporte de novo para incluí-la.' : ''), faltando ? 'aviso' : 'ok');
 }
 function importarBackup(arquivo) {
   const leitor = new FileReader();
@@ -4799,7 +4921,7 @@ function montarPayloadDrive(revision) {
   return { app: 'NVPrint3d Comercial', versao: 2, exportadoEm: new Date().toISOString(),
     usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u), operadores: garantirOperadores(u), carrinho: carrinhoDe(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
     plano: 'ilimitada', planoAte: null,
-    sync: { revision, updatedAt: new Date().toISOString(), deviceId: (localStorage.getItem('nvprint3d_device_id') || (() => { const d = uid(); localStorage.setItem('nvprint3d_device_id', d); return d; })()) } };
+    sync: { revision, updatedAt: new Date().toISOString(), appVersao: APP_VERSAO, recursos: RECURSOS_APP, deviceId: (localStorage.getItem('nvprint3d_device_id') || (() => { const d = uid(); localStorage.setItem('nvprint3d_device_id', d); return d; })()) } };
 }
 window.NVDriveContexto = function () {
   const u = usuarioAtual(); if (!u) return null;
@@ -5101,7 +5223,7 @@ function ligarEventos() {
     const ajuda = e.target && e.target.closest ? e.target.closest('[data-ajuda]') : null;
     if (ajuda) { e.preventDefault(); e.stopPropagation(); abrirAjuda(ajuda.dataset.ajuda, ajuda); return; }
     const img = e.target && e.target.closest ? e.target.closest('img[data-ampliar]') : null;
-    if (img) abrirImagemGrande(img.getAttribute('src'), img.getAttribute('data-ampliar'));
+    if (img) abrirImagemGrande(img.dataset && img.dataset.nvfoto ? 'nvfoto:' + img.dataset.nvfoto : img.getAttribute('src'), img.getAttribute('data-ampliar'));
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { fecharAjuda(); fecharImagemGrande(); } });
   instalarAjudaContextual();
