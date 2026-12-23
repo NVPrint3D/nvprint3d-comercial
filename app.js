@@ -47,7 +47,15 @@ function formatarQtd(v, unidade) {
   const txt = Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',');
   return unidade ? txt + ' ' + unidade : txt;
 }
-const REGRA_MEDIDA_VERSAO = 49; /* v49: carimbo da regra de medida aplicada */
+const REGRA_MEDIDA_VERSAO = 50; /* v50: carimbo + gate da regra de medida */
+/* v50: gate de migração automática — regra de versão MENOR que a gravada
+   no produto não reaplica (aparelho com código velho não desfaz migração
+   nova; carimbo nunca rebaixa). Regra atual/futura (>= carimbo) pode rodar,
+   sempre idempotente. */
+function migracaoMedidaPermitida(p, versaoRegra) {
+  const gravada = parseInt(p && p.regraMedidaVersao) || 0;
+  return (parseInt(versaoRegra) || REGRA_MEDIDA_VERSAO) >= gravada;
+}
 function detectarRoloMetro(nome, unidadeNota) {
   const unidade = String(unidadeNota || '').trim().toUpperCase();
   const n = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
@@ -189,6 +197,11 @@ function alertaErroEscalaPrecoMedida(p) {
   if (!(q > 1) || !(pm > 0) || !(derivado > 0)) return '';
   const razao = pm / derivado;
   if (razao >= 0.5 && razao <= 2) return '';
+  /* v50: menos ruído — razão >2 pode ser piso mínimo de balcão legítimo
+     (giz R$ 0,50/un vs derivado R$ 0,18). Só alerta se o preço por medida
+     está colado no preço da embalagem (>= 40% dela) ou a diferença é
+     grande (>= R$ 0,50). Razão <0,5 continua alertando sempre. */
+  if (razao > 2 && !(pm >= numeroFlexivel(p.preco) * 0.4 || (pm - derivado) >= 0.5)) return '';
   const simb = simboloMedida(medidaPrecoDe(p));
   return 'Possível erro de escala: preço por ' + nomeMedida(medidaPrecoDe(p)) + ' ' + BRLMedida(pm) + '/' + simb +
     ' está ' + razao.toFixed(1).replace('.', ',') + 'x o derivado da embalagem (' + BRL(p.preco) + ' ÷ ' + formatarQtd(q, simb) +
@@ -321,9 +334,13 @@ function reverterCetimUnAutomatico(p) {
 }
 function normalizarProdutoMetro(p) {
   if (!p) return p;
-  reverterCetimUnAutomatico(p);
-  corrigirMedidaPacoteErrada(p);
-  p.regraMedidaVersao = REGRA_MEDIDA_VERSAO; /* carimbo: aparelho antigo não reaplica regra velha */
+  /* v50 gate: produto já migrado por regra mais nova que este código
+     não sofre migração automática velha nem rebaixa o carimbo. */
+  if (migracaoMedidaPermitida(p, REGRA_MEDIDA_VERSAO)) {
+    reverterCetimUnAutomatico(p);
+    corrigirMedidaPacoteErrada(p);
+  }
+  p.regraMedidaVersao = Math.max(parseInt(p.regraMedidaVersao) || 0, REGRA_MEDIDA_VERSAO);
   p.sugestaoPacote = !!p.sugestaoPacote;
   p.vendePorMetro = !!p.vendePorMetro;
   p.sugestaoMetro = !!p.sugestaoMetro;
@@ -380,6 +397,7 @@ const normalizarProdutoMedida = normalizarProdutoMetro;
    comprimento/custo por metro. NÃO mexe em preço de venda nem estoque. */
 function aplicarSugestaoMetro(p) {
   if (!p) return false;
+  if (!migracaoMedidaPermitida(p, REGRA_MEDIDA_VERSAO)) return false; /* v50 gate */
   if (reverterCetimUnAutomatico(p)) { normalizarProdutoMetro(p); return true; }
   if (ehProdutoMetro(p)) return false;
   if (medidaValida(p.medidaPreco) && medidaValida(p.medidaPreco) !== 'm') return false; /* medida já escolhida (un/kg/...) não vira metro */
@@ -1002,6 +1020,7 @@ function converterPacotesAutomatico(u) {
   let converteu = 0;
   (u.produtos || []).forEach(p => {
     if (p.tipo === '3d' || p.pacoteManual || p.pacoteConvertido) return;
+    if (!migracaoMedidaPermitida(p, REGRA_MEDIDA_VERSAO)) return; /* v50 gate */
     if (!(p.descricao || '').startsWith('Importado NF-e')) return;
     if ((p.unidadesPacote || 1) > 1) { p.pacoteConvertido = true; return; }
     /* v48: nota em UN/UNID/PC é unidade avulsa (nome CX.C/12 é só o
@@ -2105,7 +2124,10 @@ function precoSugerido(custo, margemPct) {
 function detectarUnidadesPacote(nome) {
   const n = ' ' + (nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase() + ' ';
   const padroes = [
-    /\b(?:CX|PCT|CT|CONJ|CAIXA|PACOTE|CARTELA|BLISTER)\.?\s*C\s*\/\s*(\d{1,4})\b/,
+    /* v50: DP/FD/BL na 1ª regex (DP.C/100 = display c/100 vence o C/7
+       do envelope) e barra sem C após prefixo de embalagem (PCT./04). */
+    /\b(?:CX|PCT|CT|DP|FD|BL|CONJ|CAIXA|PACOTE|CARTELA|BLISTER)\.?\s*C\s*\/\s*(\d{1,4})\b/,
+    /\b(?:CX|PCT|CT|DP|FD|BL)\.?\s*\/\s*(\d{1,4})\b(?!\s*(?:MM|CM|ML|G|KG|FLS|PAG|PGS)\b)/,
     /\bCONJ\s*\/\s*(\d{1,4})\b/,
     /\bPOTE\s*[- ]\s*(\d{1,4})\b/,
     /\bC\s*\/\s*(\d{1,4})\s*(?:UN|UND|UNIDADES|ETIQ|ETIQUETAS)\b/,
@@ -2130,10 +2152,15 @@ function detectarUnidadesPacoteNfe(item, existente) {
   if (un <= 1) return 1;
   const unNota = String((item && (item.unidadeNota || item.unidade)) || '').trim().toUpperCase();
   if (!unNota || UNIDADES_EMBALAGEM_NFE.includes(unNota)) return un;
+  /* v50: exceção exige custoPacote gravado e custo da nota na escala
+     dele — nunca comparar com existente.custo, que pode estar na escala
+     unitária (caneta custo R$ 3,00/un + nota UN avulsa R$ 3,00 disparava
+     a exceção e entrava 144 un.). Giz custoPacote R$ 4,39 + nota
+     R$ 4,39 continua pacote c/50. */
   if (UNIDADES_AVULSAS_NFE.includes(unNota) && existente && medidaPrecoDe(existente) === 'un' &&
       quantidadeEmbalagemDe(existente) === un && numeroFlexivel(item.custo) > 0 &&
-      numeroFlexivel(existente.custo) > 0 && numeroFlexivel(item.custo) >= numeroFlexivel(existente.custo) * 0.5 &&
-      numeroFlexivel(item.custo) > (numeroFlexivel(existente.custo) / un) * 2) return un;
+      numeroFlexivel(existente.custoPacote) > 0 &&
+      numeroFlexivel(item.custo) >= numeroFlexivel(existente.custoPacote) * 0.5) return un;
   return 1;
 }
 function aplicarMargemImportados(el) {
