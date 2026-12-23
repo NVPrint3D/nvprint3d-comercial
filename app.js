@@ -14,7 +14,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
    Drive e API de imagem (dado não confiável). Só http(s), data:image e blob;
    qualquer outro esquema (javascript:, data:text/html...) vira vazio, e o
    resultado ainda passa por esc() p/ aspas não quebrarem o atributo. */
-const APP_VERSAO = 53;
+const APP_VERSAO = 54;
 const RECURSOS_APP = ['nvfoto-leitura', 'sync-sem-perder-venda'];
 /* v51 Etapa A fotos: SÓ LEITURA de referência nvfoto:<id> (foto separada
    no IndexedDB/Drive). Escrita NÃO muda: foto nova continua data: base64
@@ -143,7 +143,7 @@ function formatarQtd(v, unidade) {
   const txt = Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',');
   return unidade ? txt + ' ' + unidade : txt;
 }
-const REGRA_MEDIDA_VERSAO = 50; /* v50: carimbo + gate da regra de medida */
+const REGRA_MEDIDA_VERSAO = 54; /* v54: cetim/contact RL em un/pct c/comprimento volta a metro (carimbo+gate v50) */
 /* v50: gate de migração automática — regra de versão MENOR que a gravada
    no produto não reaplica (aparelho com código velho não desfaz migração
    nova; carimbo nunca rebaixa). Regra atual/futura (>= carimbo) pode rodar,
@@ -428,12 +428,58 @@ function reverterCetimUnAutomatico(p) {
   p.avisoCorrecaoMedida = 'Fita de cetim voltou a vender por unidade (rolo fechado): a conversão automática para metro foi desfeita. Se quiser vender cortada, defina a medida metro no Editar.';
   return true;
 }
+
+/* v54: cetim/contact RL com comprimento explícito que caiu em medida
+   un/pct com quantidade = comprimento (ex.: cetim 22MM 50M ROLO virou
+   R$ 0,95/un embalagem c/50, enquanto o 38MM ficou R$ 1,58/m) volta a
+   metro: preço/custo do ROLO preservados, preço/m derivado dele.
+   Preço por medida manual de propósito é mantido como preço/m manual.
+   Cetim UN 15MM 10M não entra (detectarRoloMetro exige RL/ROLO) e
+   pacote legítimo (quantidade != comprimento, ou sem RL) não é tocado. */
+function corrigirRoloMetroMedidaErrada(p) {
+  if (!p || p.tipo === '3d') return false;
+  const medida = medidaValida(p.medidaPreco);
+  if (medida !== 'un' && medida !== 'pct') return false;
+  const det = detectarRoloMetro(p.nome, p.unidadeNota);
+  if (!det) return false;
+  const qtd = numeroFlexivel(p.quantidadeEmbalagem);
+  if (!(qtd > 0) || Math.abs(qtd - det.comprimentoMetros) > 0.001) return false;
+  const precoPacote = numeroFlexivel(p.precoPacote), custoPacote = numeroFlexivel(p.custoPacote);
+  /* preco/custo na escala da unidade (precoPacote guardado ao lado) voltam
+     a ser do rolo; já na escala do rolo, ficam como estão. */
+  if (precoPacote > 0 && numeroFlexivel(p.preco) > 0 && numeroFlexivel(p.preco) < precoPacote) p.preco = precoPacote;
+  if (custoPacote > 0 && numeroFlexivel(p.custo) > 0 && numeroFlexivel(p.custo) < custoPacote && !p.custoManual) p.custo = custoPacote;
+  if (numeroFlexivel(p.custoNota) > 0 && custoPacote > 0 && Math.abs(numeroFlexivel(p.custoNota) - custoPacote / det.comprimentoMetros) < 0.011) p.custoNota = custoPacote;
+  const manual = !!p.precoMedidaManual && numeroFlexivel(p.precoMedida) > 0;
+  const precoManual = manual ? numeroFlexivel(p.precoMedida) : 0;
+  p.medidaPreco = 'm';
+  p.quantidadeEmbalagem = det.comprimentoMetros;
+  p.comprimentoRoloMetros = det.comprimentoMetros;
+  if (numeroFlexivel(p.estoque) > 0) { p.sugestaoMetro = true; p.vendePorMetro = false; }
+  else { p.vendePorMetro = true; p.sugestaoMetro = false; }
+  p.sugestaoPacote = false;
+  p.unidadesPacote = 1;
+  if (manual) {
+    p.precoMedida = precoManual; p.precoMedidaManual = true;
+    p.precoMetro = precoManual; p.precoMetroManual = true;
+  } else {
+    p.precoMedidaManual = false; p.precoMetroManual = false;
+    p.precoMetro = precoMetroAutomaticoDe(p);
+    p.precoMedida = p.precoMetro;
+  }
+  p.custoMetro = custoMetroDe(p);
+  p.custoMedida = p.custoMetro;
+  p.avisoCorrecaoMedida = 'Medida corrigida para metro: rolo de ' + formatarQtd(det.comprimentoMetros, 'm') + ' por ' + BRL(p.preco) +
+    ' = ' + BRLMedida(p.precoMedida) + '/m' + (manual ? ' (seu preço manual foi mantido como preço/metro)' : '') + ' — confira no Editar.';
+  return true;
+}
 function normalizarProdutoMetro(p) {
   if (!p) return p;
   /* v50 gate: produto já migrado por regra mais nova que este código
      não sofre migração automática velha nem rebaixa o carimbo. */
   if (migracaoMedidaPermitida(p, REGRA_MEDIDA_VERSAO)) {
     reverterCetimUnAutomatico(p);
+    corrigirRoloMetroMedidaErrada(p); /* v54: RL em un/pct c/comprimento -> m */
     corrigirMedidaPacoteErrada(p);
   }
   p.regraMedidaVersao = Math.max(parseInt(p.regraMedidaVersao) || 0, REGRA_MEDIDA_VERSAO);
@@ -495,6 +541,7 @@ function aplicarSugestaoMetro(p) {
   if (!p) return false;
   if (!migracaoMedidaPermitida(p, REGRA_MEDIDA_VERSAO)) return false; /* v50 gate */
   if (reverterCetimUnAutomatico(p)) { normalizarProdutoMetro(p); return true; }
+  if (corrigirRoloMetroMedidaErrada(p)) { normalizarProdutoMetro(p); return true; } /* v54 */
   if (ehProdutoMetro(p)) return false;
   if (medidaValida(p.medidaPreco) && medidaValida(p.medidaPreco) !== 'm') return false; /* medida já escolhida (un/kg/...) não vira metro */
   const det = detectarRoloMetro(p.nome, p.unidadeNota);
