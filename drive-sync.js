@@ -170,12 +170,26 @@
     d = d || new Date();
     return String(d.getHours()).padStart(2, '0') + '-' + String(d.getMinutes()).padStart(2, '0');
   }
-  /* Retenção: mantém os últimos 30 dias (hoje + 29 anteriores). */
+  /* Retenção: últimos 30 dias (hoje + 29 anteriores) + o primeiro backup
+     de cada mês guardado por 12 meses (erro silencioso descoberto tarde). */
   function backupsParaApagar(lista, hojeISO) {
     const limite = new Date(hojeISO + 'T12:00:00Z');
     limite.setUTCDate(limite.getUTCDate() - 29);
     const corte = limite.toISOString().slice(0, 10);
-    return (lista || []).filter(b => { const d = b.data || dataDoNomeBackup(b.name); return d && d < corte; });
+    const limiteMensal = new Date(hojeISO + 'T12:00:00Z');
+    limiteMensal.setUTCMonth(limiteMensal.getUTCMonth() - 12);
+    const corteMensal = limiteMensal.toISOString().slice(0, 10);
+    const primeiroDoMes = new Map();
+    (lista || []).forEach(b => {
+      const d = b.data || dataDoNomeBackup(b.name); if (!d) return;
+      const mes = d.slice(0, 7);
+      if (!primeiroDoMes.has(mes) || d < primeiroDoMes.get(mes)) primeiroDoMes.set(mes, d);
+    });
+    return (lista || []).filter(b => {
+      const d = b.data || dataDoNomeBackup(b.name); if (!d || d >= corte) return false;
+      const mensal = primeiroDoMes.get(d.slice(0, 7)) === d && d >= corteMensal;
+      return !mensal;
+    });
   }
   async function acharArquivo(nome) {
     const q = encodeURIComponent("name='" + nome + "' and trashed=false");
@@ -264,7 +278,7 @@
     }
   }
   /* Núcleo da foto do dia num destino: não duplica no dia entre
-     aparelhos, corrida mantém a mais recente, retenção 30 dias. */
+     aparelhos, corrida mantém a mais recente, retenção 30 dias + mensal 12 meses. */
   async function backupDiarioEm(lista, hojeISO, criar) {
     const doDia = lista.filter(b => b.data === hojeISO);
     let resultado;

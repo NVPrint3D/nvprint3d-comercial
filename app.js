@@ -330,7 +330,10 @@ const AJUDAS = {
   operadores: ['Operadores', 'Marco e Flávia na mesma conta Google, sem senha nova. Cada aparelho guarda quem está usando, para saber quem vendeu.'],
   importarNfe: ['Importar nota fiscal', 'XML da NF-e é o certo: código de barras, custo e duplicatas exatos. PDF/DANFE é reserva e pede conferência.'],
   imagensProdutos: ['Imagens dos produtos', 'Melhor fonte: ZIP oficial de imagens da Reval (logado no site dela, Painel do Cliente > Download de imagem) — o app casa pelo código Reval da nota, mostra prévia e só aplica com sua confirmação. Também aceita pasta/arquivos nomeados pelo código de barras e busca por EAN exato nas bases abertas (cobertura baixa em papelaria). Nada entra sozinho e foto sua nunca é trocada.'],
-  backup: ['Backup', 'Foto diária dos dados na pasta “NVPrint3D Backup” do Drive, últimos 30 dias, sem sobrescrever. Dá para restaurar e baixar arquivo mensal.'],
+  backup: ['Backup', 'Foto diária dos dados na pasta “NVPrint3D Backup” do Drive, últimos 30 dias + 1 backup mensal guardado por 12 meses, sem sobrescrever. Dá para restaurar e baixar arquivo mensal.'],
+  conflitoSync: ['Conflito de sincronização', 'Se os dois aparelhos alterarem ao mesmo tempo, uma versão perde a disputa e fica guardada neste aparelho. O Início mostra alerta vermelho: baixe o backup para conferir se tinha venda/alteração perdida e só marque “Já revisei” depois. “Liberar espaço” avisa antes de apagar conflito não revisado.'],
+  abaixoCusto: ['Abaixo do custo', 'Aviso amarelo no carrinho/orçamento quando o preço (já com o desconto rateado) fica menor que o custo do item. Não bloqueia a venda: é para conferir antes de fechar.'],
+  qtdRapida: ['Quantidade rápida', 'Botões 0,25 / 0,5 / 1 preenchem a quantidade fracionada; “1 embalagem” vende a embalagem inteira pelo preço exato da embalagem (sem erro de arredondamento do preço por medida). O campo aceita vírgula e ponto: 1,25 = 1.25.'],
   servidorDrive: ['Servidor / Google Drive', 'Onde os dados sincronizam entre celular e PC. Deixe no Google Drive da conta mnvteste.'],
   statusSalvamento: ['Status de salvamento', 'Mostra se já salvou no Drive ou se está aguardando envio. Toque para sincronizar na hora.'],
   operadorTopo: ['Operador deste aparelho', 'Quem está vendendo neste aparelho. Toque para trocar entre Marco e Flávia.'],
@@ -447,13 +450,17 @@ function carregarDB() {
 let salvamentoLocalFalhou=false;
 function ehErroQuota(e){return !!e&&(e.name==='QuotaExceededError'||e.code===22||e.code===1014);}
 function chavesLocalStorage(){const ks=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k)ks.push(k);}if(!ks.length)Object.keys(localStorage).forEach(k=>ks.push(k));}catch(e){}return ks;}
-function limparBackupsConflitoLocais(){let n=0;chavesLocalStorage().filter(k=>k.startsWith('nvprint3d_conflito_backup_')).forEach(k=>{try{localStorage.removeItem(k);n++;}catch(e){}});return n;}
+function backupsConflitoLocais(){const lista=[];try{chavesLocalStorage().filter(k=>k.startsWith('nvprint3d_conflito_backup_')).forEach(k=>{let d=null;try{d=JSON.parse(localStorage.getItem(k)||'null');}catch(e){}lista.push({chave:k,guardadoEm:(d&&d.guardadoEm)||null,vencedor:(d&&d.vencedor)||null,revisadoEm:(d&&d.revisadoEm)||null});});}catch(e){}return lista;}
+function conflitosNaoRevisados(){return backupsConflitoLocais().filter(c=>!c.revisadoEm);}
+function marcarConflitoRevisado(chave){try{const d=JSON.parse(localStorage.getItem(chave)||'null');if(!d)return false;d.revisadoEm=new Date().toISOString();localStorage.setItem(chave,JSON.stringify(d));return true;}catch(e){return false;}}
+function baixarBackupConflito(chave){try{const txt=localStorage.getItem(chave);if(!txt||typeof document==='undefined')return false;const blob=new Blob([txt],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='backup-conflito-nvprint3d.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);return true;}catch(e){return false;}}
+function limparBackupsConflitoLocais(soRevisados){let n=0;backupsConflitoLocais().forEach(c=>{if(soRevisados&&!c.revisadoEm)return;try{localStorage.removeItem(c.chave);n++;}catch(e){}});return n;}
 function salvarDB() {
   const u = (typeof usuarioAtual === 'function') ? usuarioAtual() : null;
   if (u && u.drive && u.drive.auto && !window.__nvAplicandoRemoto) { u.drive.dirty = true; u.drive.localUpdatedAt = new Date().toISOString(); }
   const texto=JSON.stringify(db); let ok=true;
   try{localStorage.setItem(DB_KEY,texto);}catch(e){
-    if(ehErroQuota(e)){limparBackupsConflitoLocais();try{localStorage.setItem(DB_KEY,texto);}catch(e2){ok=false;}}
+    if(ehErroQuota(e)){limparBackupsConflitoLocais(true);try{localStorage.setItem(DB_KEY,texto);}catch(e2){ok=false;}}
     else ok=false;
   }
   salvamentoLocalFalhou=!ok;
@@ -476,6 +483,8 @@ function mostrarAvisoEspaco(){
   try{const el=document.getElementById('avisoEspaco');if(el){el.style.display='';el.innerHTML='⚠ <strong>Memória cheia neste aparelho:</strong> a alteração ficou na tela e será enviada ao Drive, mas não coube na cópia local. Vá em <strong>Ajustes &gt; Espaço neste aparelho &gt; Liberar espaço</strong> (apaga só cache e backup de conflito, nunca seus produtos/vendas) e não feche o app antes de sincronizar.';}}catch(e){}
 }
 async function liberarEspacoAparelhoUI(){
+  const naoRev=conflitosNaoRevisados().length;
+  if(naoRev&&!confirm('⚠ Há '+naoRev+' backup(s) de conflito de sincronização NÃO revisado(s) neste aparelho — pode conter venda/alteração que perdeu a disputa entre aparelhos. Liberar espaço APAGA esse backup para sempre. Baixe/revise antes no Início, ou confirme só se tem certeza. Continuar e apagar?'))return;
   if(!confirm('Liberar espaço neste aparelho? Apaga só o cache do app e backup(s) de conflito local. Produtos, vendas e dados do Drive NÃO são apagados.'))return;
   const r=await liberarEspacoAparelho(); const ok=salvarDB();
   const el=$('msgEspaco'); if(el)el.innerHTML='<div class="ok">✅ Espaço liberado: '+r.cachesApagados+' cache(s) e '+r.conflitos+' backup(s) de conflito apagados. Seus dados continuam aqui e no Drive.'+(ok?' Cópia local salva.':' Ainda não coube a cópia local: sincronize com o Drive e libere espaço do celular.')+'</div>';
@@ -971,6 +980,32 @@ function precoDoItem(p, item) {
   if (item.tipo === 'metro' || item.tipo === 'medida') return precoMedidaDe(p);
   return p.preco || 0; /* unidade, rolo ou embalagem inteira */
 }
+function custoDoItem(p, item) {
+  if (!p) return 0;
+  if (item.tipo === 'metro' || item.tipo === 'medida') return custoMedidaDe(p);
+  if (item.tipo === 'rolo' || item.tipo === 'embalagem') return numeroFlexivel(p.custo);
+  if (item.tipo === 'pacote') return numeroFlexivel(p.custoPacote) > 0 ? numeroFlexivel(p.custoPacote) : custoUnitarioEstoque(p) * (p.unidadesPacote || 1);
+  return custoUnitarioEstoque(p);
+}
+/* Itens cujo preço efetivo (desconto rateado) fica abaixo do custo. */
+function itensAbaixoDoCusto(u, itens, desconto) {
+  const lista = (itens || []).map(item => {
+    const p = u.produtos.find(x => x.id === item.produtoId);
+    const preco = item.precoUnit != null ? item.precoUnit : (p ? precoDoItem(p, item) : 0);
+    return { item, p, preco, custo: p ? custoDoItem(p, item) : 0 };
+  }).filter(x => x.p && x.custo > 0);
+  const subtotal = lista.reduce((s, x) => s + x.preco * x.item.qtd, 0) +
+    (itens || []).filter(i => !lista.some(x => x.item === i)).reduce((s, i) => s + (i.precoUnit || 0) * i.qtd, 0);
+  const fator = subtotal > 0 ? Math.max(0, 1 - Math.min(subtotal, Math.max(0, desconto || 0)) / subtotal) : 1;
+  return lista.filter(x => x.preco * fator < x.custo - 0.004)
+    .map(x => ({ nome: x.p.nome, precoEfetivo: Math.round(x.preco * fator * 100) / 100, custo: x.custo }));
+}
+function avisoAbaixoDoCustoHTML(u, itens, desconto) {
+  const abaixo = itensAbaixoDoCusto(u, itens, desconto);
+  return abaixo.length ? '<p class="aviso">⚠ <strong>Abaixo do custo:</strong> ' +
+    abaixo.map(x => esc(x.nome) + ' sai a ' + BRL(x.precoEfetivo) + ' e custa ' + BRL(x.custo)).join(' · ') +
+    '. Confira o preço/desconto antes de fechar.</p>' : '';
+}
 function rotuloTipoItem(p, item) {
   if (item.tipo === 'pacote') return 'pacote c/' + (p.unidadesPacote || 1);
   if (item.tipo === 'metro' || item.tipo === 'medida') return formatarQtd(item.qtd, simboloMedida(item.medida || medidaPrecoDe(p)));
@@ -1052,6 +1087,30 @@ function venderRapido(id) {
   if (confirm('Adicionado ao carrinho: ' + p.nome + ' (' + rotuloTipoItem(p, { tipo, qtd }) + ')\nCarrinho: ' + BRL(totalCarrinho(u)) + '\n\nOK = ir para a aba Vendas finalizar · Cancelar = continuar adicionando no catálogo'))
     mostrarAba('vendas');
 }
+/* Botões rápidos de quantidade fracionada (0,25/0,5/1/embalagem).
+   "1 embalagem" troca o tipo para embalagem/rolo/pacote quando existe;
+   os outros só preenchem a quantidade (aceita vírgula e ponto). */
+function aplicarQtdRapida(prefixo, valor) {
+  const qtdEl = $(prefixo + 'Qtd'), tipoEl = $(prefixo + 'Tipo');
+  if (!qtdEl) return null;
+  if (valor === 'embalagem') {
+    if (tipoEl) {
+      const opcoes = ['embalagem', 'rolo', 'pacote'];
+      const alvo = opcoes.find(v => { const o = tipoEl.querySelector ? tipoEl.querySelector('option[value="' + v + '"]') : null; return o && !o.disabled; });
+      if (alvo) { tipoEl.value = alvo; tipoEl.dispatchEvent(new Event('change')); }
+    }
+    qtdEl.value = '1';
+  } else qtdEl.value = String(valor).replace('.', ',');
+  qtdEl.focus && qtdEl.focus();
+  return qtdEl.value;
+}
+function ligarBotoesQtdRapida() {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return;
+  document.querySelectorAll('[data-qtd-rapida]').forEach(b => {
+    if (b.dataset.ligadoQtd) return; b.dataset.ligadoQtd = '1';
+    b.onclick = () => aplicarQtdRapida(b.dataset.qtdRapida, b.dataset.valorQtd);
+  });
+}
 function alterarQtdCarrinho(indice, delta) {
   const u = usuarioAtual(); if (!u) return;
   const item = carrinhoDe(u)[indice]; if (!item) return;
@@ -1099,7 +1158,7 @@ function atualizarTipoCarrinho(u) {
   if (opMetro) { opMetro.disabled = !temMetro; opMetro.textContent = temMetro ? 'Metro (' + BRL(precoMedidaDe(p)) + '/m)' : 'Metro (rolo)'; }
   if (opRolo) { opRolo.disabled = !temMetro; opRolo.textContent = temMetro ? 'Rolo inteiro ' + formatarQtd(comprimentoRoloDe(p), 'm') : 'Rolo inteiro'; }
   if (opMedida) { opMedida.disabled = !temMedida || temMetro; opMedida.textContent = temMedida && !temMetro ? 'Por ' + nomeMedida(medidaPrecoDe(p)) + ' (' + BRLMedida(precoMedidaDe(p)) + '/' + simboloMedida(medidaPrecoDe(p)) + ')' : 'Por medida'; }
-  if (opEmb) { opEmb.disabled = !temMedida || temMetro; opEmb.textContent = temMedida && !temMetro ? 'Embalagem inteira ' + formatarQtd(quantidadeEmbalagemDe(p), simboloMedida(medidaPrecoDe(p))) : 'Embalagem inteira'; }
+  if (opEmb) { opEmb.disabled = !temMedida || temMetro; opEmb.textContent = temMedida && !temMetro ? 'Embalagem inteira ' + formatarQtd(quantidadeEmbalagemDe(p), simboloMedida(medidaPrecoDe(p))) + ' — ' + BRL(p.preco) + ' exato' : 'Embalagem inteira'; }
   if (opUnidade) opUnidade.disabled = temMedida && medidaPrecoDe(p) !== 'un';
   if (temMetro && !['metro', 'rolo'].includes(tipo.value)) tipo.value = 'metro';
   if (temMedida && !temMetro && !['medida', 'embalagem', 'pacote'].includes(tipo.value)) tipo.value = 'medida';
@@ -1111,6 +1170,7 @@ function atualizarTipoCarrinho(u) {
 }
 function renderizarVendas() {
   const u = usuarioAtual(); if (!u) return;
+  ligarBotoesQtdRapida();
   atualizarBadgeCarrinho();
   atualizarSeletorCarrinho(u);
   const canais = $('listaCanais'); if (canais) canais.innerHTML = u.ajustes.canais.map(c => `<option value="${esc(c)}">`).join('');
@@ -1152,7 +1212,7 @@ function renderizarVendas() {
   const recebido = parseFloat(String(($('carrinhoRecebido') || {}).value || '').replace(',', '.')) || 0;
   const totalVenda = subtotal - desconto;
   if (resumo) resumo.innerHTML = carrinho.length
-    ? `<p>Subtotal (${qtdItens} item(ns)): <strong>${BRL(subtotal)}</strong>${desconto ? ' · Desconto: <strong>− ' + BRL(desconto) + '</strong>' : ''}</p><p style="font-size:20px">Total da venda: <strong>${BRL(totalVenda)}</strong></p>${recebido ? (recebido >= totalVenda ? `<p>Troco: <strong>${BRL(recebido - totalVenda)}</strong></p>` : `<p class="estoque-baixo">Falta: <strong>${BRL(totalVenda - recebido)}</strong></p>`) : ''}`
+    ? avisoAbaixoDoCustoHTML(u, carrinho, desconto) + `<p>Subtotal (${qtdItens} item(ns)): <strong>${BRL(subtotal)}</strong>${desconto ? ' · Desconto: <strong>− ' + BRL(desconto) + '</strong>' : ''}</p><p style="font-size:20px">Total da venda: <strong>${BRL(totalVenda)}</strong></p>${recebido ? (recebido >= totalVenda ? `<p>Troco: <strong>${BRL(recebido - totalVenda)}</strong></p>` : `<p class="estoque-baixo">Falta: <strong>${BRL(totalVenda - recebido)}</strong></p>`) : ''}`
     : '';
 }
 function cpfValido(cpf) {
@@ -2428,7 +2488,7 @@ async function importarNfe(arquivos) {
      <p class="sub">Pacote detectado pelo nome (CX.C/12, POTE-24, C/48UN…): estoque entra em <strong>unidades</strong>, custo e preço por unidade, com preço do pacote ao lado. Se a detecção errar, corrija <strong>Un./pacote</strong> (1 = vende o pacote inteiro).</p>
      ${itens.some(it => detectarRoloMetro(it.nome, it.unidadeNota)) ? '<div class="aviso">🧻 Rolo por metro detectado (dimensão no nome + unidade RL): o app guarda comprimento e custo por metro, mas <strong>não inventa preço por metro</strong> — defina em Catálogo &gt; Editar. Importando com estoque, entra em metros; só cadastro entra com estoque 0.</div>' : ''}
      <table><tr><th>Produto</th><th>Categoria</th><th>Código</th><th>Qtd pacotes</th><th>Un./pacote</th><th>Custo pacote</th><th>Custo un.</th><th>Preço venda un. (editável)</th><th>Preço pacote</th><th></th></tr>
-     ${itens.map((it,i)=>{const rolo=detectarRoloMetro(it.nome,it.unidadeNota);const un=rolo?1:detectarUnidadesPacote(it.nome);return `<tr><td>${esc(it.nome)}${rolo?`<div class="meta">🧻 rolo ${formatarQtd(rolo.comprimentoMetros,'m')} · custo ${BRL(it.custo/rolo.comprimentoMetros)}/m · preço/metro a definir</div>`:''}</td><td>${esc(detectarCategoria(it.nome))}</td><td>${esc(it.codigo || 'SEM GTIN')}${it.codigoAlternativo ? '<div class="meta">pacote: ' + esc(it.codigoAlternativo) + '</div>' : ''}</td><td>${it.qtd}${rolo?' rolo(s)':''}</td><td>${rolo?formatarQtd(rolo.comprimentoMetros,'m'):`<input type="number" min="1" step="1" id="unidadesNfe-${i}" value="${un}" style="width:70px">`}</td><td>${BRL(it.custo)}${rolo?' / rolo':''}</td><td id="custoUnNfe-${i}">${rolo?BRL(it.custo/rolo.comprimentoMetros)+'/m':BRL(custoUnitario(it.custo,un))}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" value="${precoSugerido(rolo?it.custo:custoUnitario(it.custo,un), margemRevenda(u)).toFixed(2)}" style="width:110px">${rolo?'<div class="meta">preço do rolo</div>':''}</td><td id="precoPacoteNfe-${i}">${un>1?BRL(precoSugerido(it.custo, margemRevenda(u))):'—'}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`}).join('')}</table>` +
+     ${itens.map((it,i)=>{const rolo=detectarRoloMetro(it.nome,it.unidadeNota);const un=rolo?1:detectarUnidadesPacote(it.nome);const exPrev=encontrarProdutoImportacao(u,it);const convPrev=(!rolo&&exPrev)?conversaoMedidaNfe(exPrev,it):null;return `<tr><td>${esc(it.nome)}${rolo?`<div class="meta">🧻 rolo ${formatarQtd(rolo.comprimentoMetros,'m')} · custo ${BRL(it.custo/rolo.comprimentoMetros)}/m · preço/metro a definir</div>`:''}${convPrev?`<div class="meta">⚖️ conversão: ${formatarQtd(it.qtd)} embalagem(ns) × ${formatarQtd(convPrev.fator, simboloMedida(convPrev.medida))} = entra ${formatarQtd(convPrev.qtdEntrada, simboloMedida(convPrev.medida))} no estoque · custo ${BRLMedida(convPrev.custoMedida)}/${simboloMedida(convPrev.medida)}</div>`:''}</td><td>${esc(detectarCategoria(it.nome))}</td><td>${esc(it.codigo || 'SEM GTIN')}${it.codigoAlternativo ? '<div class="meta">pacote: ' + esc(it.codigoAlternativo) + '</div>' : ''}</td><td>${it.qtd}${rolo?' rolo(s)':''}</td><td>${rolo?formatarQtd(rolo.comprimentoMetros,'m'):`<input type="number" min="1" step="1" id="unidadesNfe-${i}" value="${un}" style="width:70px">`}</td><td>${BRL(it.custo)}${rolo?' / rolo':''}</td><td id="custoUnNfe-${i}">${rolo?BRL(it.custo/rolo.comprimentoMetros)+'/m':BRL(custoUnitario(it.custo,un))}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" value="${precoSugerido(rolo?it.custo:custoUnitario(it.custo,un), margemRevenda(u)).toFixed(2)}" style="width:110px">${rolo?'<div class="meta">preço do rolo</div>':''}</td><td id="precoPacoteNfe-${i}">${un>1?BRL(precoSugerido(it.custo, margemRevenda(u))):'—'}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`}).join('')}</table>` +
     botoesNfeHTML(u);
   ligarBotoesNfe(el);
   const br = $('btnRecalcularPrecosNfe');
@@ -2457,13 +2517,17 @@ async function importarNfe(arquivos) {
       const idx = itens.indexOf(it);
       const rolo = detectarRoloMetro(it.nome, it.unidadeNota);
       const un = rolo ? 1 : Math.max(1, parseInt(($('unidadesNfe-' + idx) || {}).value) || detectarUnidadesPacote(it.nome));
-      const qtd = rolo ? arredondarQtd(it.qtd * rolo.comprimentoMetros) : Math.round(it.qtd) * un; // rolo: estoque em metros
-      const custoUn = rolo ? it.custo : custoUnitario(it.custo, un);
+      let qtd = rolo ? arredondarQtd(it.qtd * rolo.comprimentoMetros) : Math.round(it.qtd) * un; // rolo: estoque em metros
+      let custoUn = rolo ? it.custo : custoUnitario(it.custo, un);
       const campoPreco = $('precoNfe-' + idx);
       const precoManual = campoPreco ? parseFloat(campoPreco.value) : NaN;
       const precoVenda = isFinite(precoManual) && precoManual >= 0 ? precoManual : precoSugerido(custoUn, margemRevenda(u));
       const precoPacote = un > 1 ? precoSugerido(it.custo, margemRevenda(u)) : 0;
       const ex = encontrarProdutoImportacao(u, it);
+      /* Produto já configurado por medida (kg/g/L/ml/cm) e nota em embalagem:
+         entrada = embalagens × quantidade na embalagem; custo = embalagem. */
+      const convMedida = (!rolo && ex) ? conversaoMedidaNfe(ex, it) : null;
+      if (convMedida) { qtd = convMedida.qtdEntrada; custoUn = convMedida.custoEmbalagem; }
       if (ex) {
         if (!ex.codigo && it.codigo) ex.codigo = it.codigo;
         if (it.codigoAlternativo && it.codigoAlternativo !== ex.codigo) ex.codigoAlternativo = it.codigoAlternativo;
@@ -2489,7 +2553,7 @@ async function importarNfe(arquivos) {
         if (soCadastro) {
           /* Só cadastro: mantém estoque/preço/foto, atualiza custo/fornecedor. Sem movimentação de estoque. */
           movimentos.push({ produtoId: ex.id, qtd: 0, criado: false, custoAnterior: ex.custo, soCadastro: true });
-          aplicarCustoNota(); ex.unidadesPacote = un; ex.custoPacote = it.custo; ex.fornecedor = it.fornecedor || ex.fornecedor;
+          aplicarCustoNota(); if (!convMedida) { ex.unidadesPacote = un; ex.custoPacote = it.custo; } else { ex.custoMedida = convMedida.custoMedida; } ex.fornecedor = it.fornecedor || ex.fornecedor;
           /* preço de venda não muda sozinho na importação: a % individual é recalculada do preço atual */
           ex.margemPct = percentualSobreCusto(ex.preco, ex.custo) == null ? null : Math.round(percentualSobreCusto(ex.preco, ex.custo) * 10) / 10;
           if (rolo) {
@@ -2514,7 +2578,7 @@ async function importarNfe(arquivos) {
         /* preço atual do produto existente não muda sozinho: só muda se o preço da prévia foi editado à mão (diferente do sugerido) */
         const precoSugeridoPrevia = precoSugerido(custoUn, margemRevenda(u));
         const precoFinal = ex.preco > 0 && Math.abs(precoVenda - precoSugeridoPrevia) < 0.005 ? ex.preco : precoVenda;
-        movimentos.push({ produtoId: ex.id, qtd: qtdEntrada, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtdEntrada, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); aplicarCustoNota(); ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote && !(ex.precoPacote > 0)) ex.precoPacote = precoPacote; ex.preco = precoFinal; ex.margemPct = percentualSobreCusto(ex.preco, ex.custo) == null ? null : Math.round(percentualSobreCusto(ex.preco, ex.custo) * 10) / 10; if (rolo) ex.margemMetroPct = percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) * 10) / 10; ex.categoria = detectarCategoria(it.nome); somados++; continue;
+        movimentos.push({ produtoId: ex.id, qtd: qtdEntrada, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtdEntrada, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); aplicarCustoNota(); if (!convMedida) { ex.unidadesPacote = un; ex.custoPacote = it.custo; } else { ex.custoMedida = convMedida.custoMedida; } if (precoPacote && !(ex.precoPacote > 0)) ex.precoPacote = precoPacote; ex.preco = precoFinal; ex.margemPct = percentualSobreCusto(ex.preco, ex.custo) == null ? null : Math.round(percentualSobreCusto(ex.preco, ex.custo) * 10) / 10; if (rolo) ex.margemMetroPct = percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) * 10) / 10; ex.categoria = detectarCategoria(it.nome); somados++; continue;
       }
       const novo = novoProduto({ custoNota: custoUn, custoNotaFornecedor: it.fornecedor || '', custoNotaData: it.emissaoNota || '', custoNotaNF: it.numeroNota || '', custoManual: false, custoOrigem: 'nota', margemPct: percentualSobreCusto(precoVenda, custoUn) == null ? null : Math.round(percentualSobreCusto(precoVenda, custoUn) * 10) / 10, nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, vendePorMetro: !!rolo, sugestaoMetro: false, comprimentoRoloMetros: rolo ? rolo.comprimentoMetros : 0, precoMetro: rolo&&precoVenda>0?Math.round(precoVenda/rolo.comprimentoMetros*100)/100:0, precoMetroManual: false, custoMetro: rolo ? it.custo / rolo.comprimentoMetros : 0, codigoAlternativo: it.codigoAlternativo || '', marca: it.marca || '', ncm: it.ncm || '', cest: it.cest || '', cfop: it.cfop || '', unidadeNota: it.unidadeNota || '', observacaoNota: it.observacaoNota || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (rolo ? BRL(it.custo) + '/rolo de ' + formatarQtd(rolo.comprimentoMetros, 'm') + ' = ' + BRL(it.custo / rolo.comprimentoMetros) + '/m' : un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
       u.produtos.push(novo);
@@ -3018,7 +3082,7 @@ function renderizarItensOrcamentoTemp() {
   const desconto = Math.min(subtotal, Math.max(0, parseFloat(String(($('orcDesconto') || {}).value || '').replace(',', '.')) || 0));
   const resumo = $('resumoOrcamento');
   if (resumo) resumo.innerHTML = orcItensTemp.length
-    ? `<p>Subtotal: <strong>${BRL(subtotal)}</strong>${desconto ? ' · Desconto: <strong>− ' + BRL(desconto) + '</strong>' : ''}</p><p style="font-size:20px">Total do orçamento: <strong>${BRL(subtotal - desconto)}</strong></p>` : '';
+    ? avisoAbaixoDoCustoHTML(u, orcItensTemp, desconto) + `<p>Subtotal: <strong>${BRL(subtotal)}</strong>${desconto ? ' · Desconto: <strong>− ' + BRL(desconto) + '</strong>' : ''}</p><p style="font-size:20px">Total do orçamento: <strong>${BRL(subtotal - desconto)}</strong></p>` : '';
 }
 function adicionarItemOrcamentoTemp() {
   const u = usuarioAtual(); if (!u) return;
@@ -3053,6 +3117,7 @@ function salvarOrcamentoDaTela() {
 const ROTULO_STATUS_ORCAMENTO = { aberto: 'Aberto', aprovado: 'Aprovado', recusado: 'Recusado', expirado: 'Expirado', convertido: 'Virou venda' };
 function renderizarOrcamentos() {
   const u = usuarioAtual(); if (!u) return;
+  ligarBotoesQtdRapida();
   atualizarSeletorOrcamento(u);
   renderizarItensOrcamentoTemp();
   const el = $('listaOrcamentos'); if (!el) return;
@@ -3130,19 +3195,56 @@ function confirmarContaPagar(id) {
 /* Ignorar: só a partir de a-confirmar. Valor desconsiderado: sai de
    lista principal/totais/fluxo/central, fica no filtro Ignoradas e
    não é recriado ao reimportar a mesma nota. Carimba quem ignorou. */
+function desfazerIgnorarContaPagar(id) {
+  const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
+  if (!c || !contaIgnorada(c)) return null;
+  c.situacao = 'a-confirmar'; c.pago = false; c.pagoEm = null;
+  delete c.ignoradaEm; c.ignoracaoOperadorId = null; c.ignoracaoOperadorNome = null;
+  salvarDB(); renderizarContas();
+  return c;
+}
+let toastIgnorarTimer = null;
+function mostrarToastIgnorar(conta) {
+  if (typeof document === 'undefined' || !document.body) return null;
+  let t = document.getElementById('toastIgnorarConta');
+  if (!t) { t = document.createElement('div'); t.id = 'toastIgnorarConta'; t.className = 'toast-desfazer'; document.body.appendChild(t); }
+  t.innerHTML = '<span>🚫 Conta ignorada: ' + esc(conta.fornecedor) + ' · ' + BRL(conta.valor) + ' (valor desconsiderado)</span> <button type="button" class="btn peq" id="btnDesfazerIgnorar">Desfazer</button>';
+  t.style.display = '';
+  const btn = t.querySelector('#btnDesfazerIgnorar');
+  if (btn) btn.onclick = () => { desfazerIgnorarContaPagar(conta.id); t.style.display = 'none'; };
+  clearTimeout(toastIgnorarTimer);
+  toastIgnorarTimer = setTimeout(() => { t.style.display = 'none'; }, 8000);
+  return t;
+}
 function ignorarContaPagar(id) {
   const u = usuarioAtual(); const c = u && contasPagarDe(u).find(x => x.id === id);
   if (!c || !contaAConfirmar(c)) return null;
   c.situacao = 'ignorada'; c.pago = false; c.pagoEm = null; c.ignoradaEm = hojeISO();
   const carimbo = carimboOperador(u);
   c.ignoracaoOperadorId = carimbo.operadorId; c.ignoracaoOperadorNome = carimbo.operadorNome;
-  salvarDB(); renderizarContas();
+  salvarDB(); renderizarContas(); mostrarToastIgnorar(c);
   return c;
 }
 /* Duplicatas da NF-e -> contas A CONFIRMAR (regra do MARCO: só entra
    como compromisso depois que Marco/Flávia confirmarem que é deles;
    ignorada, o valor é desconsiderado e não volta). Anti-duplicidade
    pela chave da nota + nº da duplicata, em qualquer situação. */
+/* Conversão NF-e -> medida do produto já configurado: nota em embalagem
+   (CX/PCT/FD/RL/PT...) de produto vendido por kg/g/L/ml/cm/m entra
+   multiplicada pela quantidade na embalagem; custo por medida =
+   custo da embalagem ÷ quantidade. Sem embalagem conhecida, não inventa. */
+const UNIDADES_EMBALAGEM_NFE = ['CX', 'PCT', 'FD', 'RL', 'PT', 'CT', 'BL', 'DP', 'CJ', 'BO', 'ET'];
+function conversaoMedidaNfe(produto, item) {
+  if (!produto || !item || !ehProdutoMedida(produto)) return null;
+  const qtdEmb = quantidadeEmbalagemDe(produto);
+  if (!(qtdEmb > 0) || medidaPrecoDe(produto) === 'un' || medidaPrecoDe(produto) === 'pct') return null;
+  const unNota = String(item.unidadeNota || '').trim().toUpperCase();
+  if (!UNIDADES_EMBALAGEM_NFE.includes(unNota)) return null;
+  return { fator: qtdEmb, medida: medidaPrecoDe(produto),
+    qtdEntrada: arredondarQtd(numeroFlexivel(item.qtd) * qtdEmb),
+    custoEmbalagem: numeroFlexivel(item.custo),
+    custoMedida: qtdEmb > 0 ? numeroFlexivel(item.custo) / qtdEmb : 0 };
+}
 function registrarDuplicatasNfe(u, nota) {
   const criadas = [], jaExistiam = [];
   let desconsideradasVencidas = 0;
@@ -3230,7 +3332,7 @@ function renderizarContas() {
       <div class="preco">${BRL(c.valor)}</div>
       <div class="linha" style="flex-wrap:wrap;gap:4px">
         ${contaAConfirmar(c) ? `<button class="btn peq" data-conta-confirmar="${c.id}">✔ Confirmar — é nossa</button>
-        <button class="btn sec peq" data-conta-ignorar="${c.id}">🚫 Ignorar — não é nossa</button>` :
+        <button class="btn peq perigo" data-conta-ignorar="${c.id}">🚫 Ignorar — não é nossa</button>` :
         contaIgnorada(c) ? `<button class="btn sec peq" data-conta-excluir="${c.id}">Excluir</button>` : `
         <button class="btn ${c.pago ? 'sec' : ''} peq" data-conta-pagar="${c.id}">${c.pago ? 'Desmarcar pago' : 'Marcar pago'}</button>
         <label style="margin:0">Situação <select data-conta-situacao="${c.id}" style="width:auto">
@@ -3242,7 +3344,7 @@ function renderizarContas() {
       </div></div>`;
   }).join('') : '<p class="sub">Nenhuma conta neste filtro.</p>';
   el.querySelectorAll('[data-conta-confirmar]').forEach(b => b.onclick = () => confirmarContaPagar(b.dataset.contaConfirmar));
-  el.querySelectorAll('[data-conta-ignorar]').forEach(b => b.onclick = () => { if (confirm('Ignorar esta conta? O valor será desconsiderado, sai dos totais e do fluxo, e não volta ao reimportar a nota.')) ignorarContaPagar(b.dataset.contaIgnorar); });
+  el.querySelectorAll('[data-conta-ignorar]').forEach(b => b.onclick = () => ignorarContaPagar(b.dataset.contaIgnorar));
   el.querySelectorAll('[data-conta-situacao]').forEach(sel => sel.onchange = () => alterarSituacaoConta(sel.dataset.contaSituacao, sel.value));
   el.querySelectorAll('[data-conta-pagar]').forEach(b => b.onclick = () => alternarContaPaga(b.dataset.contaPagar));
   el.querySelectorAll('[data-conta-excluir]').forEach(b => b.onclick = () => { if (confirm('Excluir esta conta?')) excluirContaPagar(b.dataset.contaExcluir); });
@@ -3678,10 +3780,13 @@ function renderizarInicio() {
     '<button type="button" class="card card-pendencia' + (alerta ? ' alerta' : '') + '" data-ir-aba="' + aba + '">' +
     '<strong>' + esc(titulo) + '</strong><div class="numero">' + esc(numero) + '</div><div class="meta">' + esc(detalhe) + '</div></button>';
   const alertas = c.contasVencidas.qtd + c.fiado.qtdVencido + c.orcamentosExpirados;
+  const conflitosPend = conflitosNaoRevisados();
   const explicito = operadorSelecionadoExplicitamente(u);
   el.innerHTML =
     (!explicito ? '<div class="card"><strong>Quem está usando este aparelho?</strong><p class="sub">Sem senha: toque no seu nome para as vendas saírem no operador certo. Enquanto não escolher, vale o padrão ' + esc((operadorAtual(u) || {}).nome || 'Marco') + '.</p><div class="linha" style="flex-wrap:wrap;gap:8px">' +
       operadoresAtivos(u).map(o => '<button class="btn peq" data-escolher-operador="' + o.id + '">Sou ' + esc(o.nome) + '</button>').join('') + '</div></div>' : '') +
+    (conflitosPend.length ? '<div class="card" style="border:2px solid var(--perigo)"><strong>🔴 Conflito de sincronização não revisado (' + conflitosPend.length + ')</strong><p class="sub">Os dois aparelhos alteraram ao mesmo tempo e uma versão perdeu a disputa. Ela está guardada neste aparelho e pode conter venda/alteração que não está no app. Baixe o backup para conferir e só marque revisado depois. Não use “Liberar espaço” antes de revisar.</p>' +
+      conflitosPend.map(cf => '<p class="sub">' + (cf.guardadoEm ? 'Guardado em ' + esc(new Date(cf.guardadoEm).toLocaleString('pt-BR')) + ' · ' : '') + 'vale a versão ' + (cf.vencedor === 'drive' ? 'do Drive (outro aparelho)' : 'deste aparelho') + '</p><div class="linha" style="gap:6px;flex-wrap:wrap"><button class="btn peq" data-conflito-baixar="' + esc(cf.chave) + '">⬇ Baixar backup do conflito</button><button class="btn sec peq" data-conflito-revisado="' + esc(cf.chave) + '">✔ Já revisei</button></div>').join('') + '</div>' : '') +
     (alertas ? '<div class="aviso">⚠ ' + alertas + ' pendência(s) vencida(s) para resolver: contas, fiado ou orçamentos expirados.</div>'
              : '<div class="ok">Nenhuma pendência vencida. Confira abaixo o que vence nos próximos dias.</div>') +
     '<div class="grid-cards">' +
@@ -3703,6 +3808,8 @@ function renderizarInicio() {
       c.repor.lista.slice(0, 5).map(x => '<li>' + esc(x.nome) + ' — estoque ' + x.estoque + ', comprar ' + x.sugerida + ' un. (' + esc(x.fornecedor) + ')</li>').join('') + '</ul></div>' : '');
   el.querySelectorAll('[data-ir-aba]').forEach(b => b.onclick = () => mostrarAba(b.dataset.irAba));
   el.querySelectorAll('[data-escolher-operador]').forEach(b => b.onclick = () => { selecionarOperador(b.dataset.escolherOperador); renderizarInicio(); });
+  el.querySelectorAll('[data-conflito-baixar]').forEach(b => b.onclick = () => baixarBackupConflito(b.dataset.conflitoBaixar));
+  el.querySelectorAll('[data-conflito-revisado]').forEach(b => b.onclick = () => { if (confirm('Marcar como revisado? O alerta some, mas o backup continua neste aparelho até liberar espaço.')) { marcarConflitoRevisado(b.dataset.conflitoRevisado); renderizarInicio(); } });
 }
 
 /* ----- 2/3. tela de estoque ----- */
@@ -4406,8 +4513,19 @@ window.NVDriveConflito = function (remoto) {
   if (confirm('Manter as alterações DESTE aparelho e sobrescrever o Drive?')) return 'aparelho';
   return 'cancelar';
 };
+function verificarAtualizacaoPendenteAposSync() {
+  try {
+    if (window.__nvAtualizacaoPendente && !temTrabalhoNaoSalvo()) {
+      window.__nvAtualizacaoPendente = false;
+      if (typeof location !== 'undefined') location.reload();
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
 window.NVDriveStatus = function (r) {
   atualizarStatusDrive(r);
+  if (r && (r.acao === 'enviou' || r.acao === 'nada' || r.acao === 'baixou')) verificarAtualizacaoPendenteAposSync();
   if (r && (r.acao === 'enviou' || r.acao === 'nada' || r.acao === 'baixou')) garantirBackupDiario();
 };
 function atualizarStatusDrive(r) {
@@ -4796,7 +4914,16 @@ let formularioSujo = false;
 let atualizacaoPendente = false;
 function marcarFormularioSujo() { formularioSujo = true; }
 function limparFormularioSujo() { formularioSujo = false; }
+function aguardandoEnvioDrive() {
+  try {
+    if (typeof sincronizandoAgora !== 'undefined' && sincronizandoAgora) return true;
+    if (typeof sincronizandoAuto !== 'undefined' && sincronizandoAuto) return true;
+    const u = (typeof usuarioAtual === 'function') ? usuarioAtual() : null;
+    return !!(u && u.drive && u.drive.dirty);
+  } catch (e) { return false; }
+}
 function temTrabalhoNaoSalvo() {
+  if (aguardandoEnvioDrive()) return true; /* não recarrega com alteração aguardando envio/sincronizando */
   if (formularioSujo) return true;
   try { if (typeof orcItensTemp !== 'undefined' && orcItensTemp.length) return true; } catch (e) {}
   try {
@@ -4853,7 +4980,9 @@ function iniciarAtualizacaoAutomatica(opcoes) {
     if (!tinhaControlador) return; // primeira instalação: nada a recarregar
     if (trabalhoNaoSalvo()) {
       atualizacaoPendente = true;
-      mostrarAviso(() => { atualizacaoPendente = false; limparFormularioSujo(); recarregarUmaVez(); });
+      try { window.__nvAtualizacaoPendente = true; } catch (e) {}
+      const aviso = mostrarAviso(() => { atualizacaoPendente = false; try { window.__nvAtualizacaoPendente = false; } catch (e) {} limparFormularioSujo(); recarregarUmaVez(); });
+      if (aviso && aguardandoEnvioDrive()) aviso.textContent = 'Nova versão pronta — atualiza sozinha após sincronizar (ou toque para atualizar agora)';
       return;
     }
     recarregarUmaVez();

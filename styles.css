@@ -141,3 +141,5 @@ header.topo button.status-salvamento.sincronizando { opacity: .75; }
 @media (max-width:600px){ .modal-ajuda{padding:18px} .btn-ajuda{width:30px;height:30px;min-width:30px} }
 
 .aviso-nova-versao { position:fixed; left:50%; transform:translateX(-50%); bottom:18px; z-index:60; background:var(--preto); color:#fff; border:2px solid var(--verde); border-radius:999px; padding:12px 18px; font-weight:700; font-size:15px; box-shadow:0 6px 24px #0004; max-width:92vw; }
+
+.toast-desfazer{position:fixed;left:12px;right:12px;bottom:16px;z-index:999;background:#222;color:#fff;border-radius:10px;padding:12px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:0 4px 18px rgba(0,0,0,.35)}

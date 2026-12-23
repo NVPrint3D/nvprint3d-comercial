@@ -154,7 +154,13 @@
             <option value="medida">Por medida</option>
             <option value="embalagem">Embalagem inteira</option>
           </select>
-          <input id="carrinhoQtd" type="number" min="0.1" step="0.1" value="1" style="width:90px" title="Quantidade (metro aceita fração, ex.: 0,5)">
+          <input id="carrinhoQtd" type="number" min="0.1" step="0.1" value="1" style="width:90px" title="Quantidade (aceita fração com vírgula ou ponto, ex.: 0,5)">
+          <span class="linha" style="gap:4px">
+            <button type="button" class="btn sec peq" data-qtd-rapida="carrinho" data-valor-qtd="0.25">0,25</button>
+            <button type="button" class="btn sec peq" data-qtd-rapida="carrinho" data-valor-qtd="0.5">0,5</button>
+            <button type="button" class="btn sec peq" data-qtd-rapida="carrinho" data-valor-qtd="1">1</button>
+            <button type="button" class="btn sec peq" data-qtd-rapida="carrinho" data-valor-qtd="embalagem">1 embalagem</button>
+          </span>
           <button class="btn" id="btnAdicionarCarrinho">Adicionar ao carrinho</button>
         </div>
         <div id="msgCarrinho"></div>
@@ -208,7 +214,13 @@
             <option value="medida">Por medida</option>
             <option value="embalagem">Embalagem inteira</option>
           </select>
-          <input id="orcQtd" type="number" min="0.1" step="0.1" value="1" style="width:90px" title="Quantidade (metro aceita fração, ex.: 0,5)">
+          <input id="orcQtd" type="number" min="0.1" step="0.1" value="1" style="width:90px" title="Quantidade (aceita fração com vírgula ou ponto, ex.: 0,5)">
+          <span class="linha" style="gap:4px">
+            <button type="button" class="btn sec peq" data-qtd-rapida="orc" data-valor-qtd="0.25">0,25</button>
+            <button type="button" class="btn sec peq" data-qtd-rapida="orc" data-valor-qtd="0.5">0,5</button>
+            <button type="button" class="btn sec peq" data-qtd-rapida="orc" data-valor-qtd="1">1</button>
+            <button type="button" class="btn sec peq" data-qtd-rapida="orc" data-valor-qtd="embalagem">1 embalagem</button>
+          </span>
           <input id="orcPreco" type="number" min="0" step="0.01" placeholder="Preço unit. (R$)" style="width:140px" title="Preço unitário (editável)">
           <button class="btn" id="btnOrcAdicionarItem">Adicionar item</button>
         </div>
