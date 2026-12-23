@@ -159,4 +159,10 @@ document.getElementById('copiar').onclick=async()=>{const t=[...document.querySe
 2. Ao abrir o catálogo, o Editar ou tocar na foto, a imagem separada é baixada uma vez e guardada neste aparelho; nas próximas vezes abre direto.
 3. Sem internet ou se o arquivo da foto ainda não chegou, aparece um espaço em branco aguardando baixar — a referência NÃO é apagada ao salvar outro campo. Só some se você excluir a foto de propósito no Editar.
 4. Backup em arquivo inclui a foto separada quando ela já está neste aparelho; se não estiver, o app avisa e mantém a referência no arquivo.
-5. Atualize os dois aparelhos (PC e celular) para esta versão antes das próximas etapas das fotos.</pre></details></body></html>
+5. Atualize os dois aparelhos (PC e celular) para esta versão antes das próximas etapas das fotos.</pre></details><details class="sec"><summary>Sincronização sem perder venda (v52)</summary><pre>1. Se os dois aparelhos alterarem ao mesmo tempo, continua valendo a última alteração para produtos, contas, caixa e ajustes, e a versão perdedora fica guardada como backup de conflito no Início para conferir. A novidade: vendas, pagamentos de fiado e movimentações de estoque do outro aparelho são incorporados automaticamente (merge seguro), com aviso na tela do que entrou e de qual dia reconferir o caixa.
+2. Venda excluída não volta: excluir uma venda registra a exclusão e ela é respeitada nos dois aparelhos, mesmo em conflito. O estoque devolvido pela exclusão também é incorporado.
+3. Pagamento de fiado feito num aparelho não se perde se o outro vender ao mesmo tempo: os pagamentos são unidos e o saldo recalculado.
+4. Orçamento já convertido em venda num aparelho é marcado como convertido no outro, para não converter (e baixar estoque) duas vezes.
+5. Ajuste manual de estoque feito no aparelho que perdeu o conflito NÃO é aplicado sozinho: o aviso lista o produto e a quantidade para vocês conferirem na prateleira.
+6. Trava contra sobrescrita simultânea: antes de enviar, o app confere se o arquivo do Drive mudou no meio do caminho; se mudou, resolve como conflito (com merge e backup) em vez de apagar a versão do outro aparelho.
+7. Se a internet cair bem na hora de enviar, o app reconhece o próprio envio na próxima sincronização e não gera conflito consigo mesmo.</pre></details></body></html>

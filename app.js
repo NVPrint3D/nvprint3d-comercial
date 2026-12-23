@@ -14,8 +14,8 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
    Drive e API de imagem (dado não confiável). Só http(s), data:image e blob;
    qualquer outro esquema (javascript:, data:text/html...) vira vazio, e o
    resultado ainda passa por esc() p/ aspas não quebrarem o atributo. */
-const APP_VERSAO = 51;
-const RECURSOS_APP = ['nvfoto-leitura'];
+const APP_VERSAO = 52;
+const RECURSOS_APP = ['nvfoto-leitura', 'sync-sem-perder-venda'];
 /* v51 Etapa A fotos: SÓ LEITURA de referência nvfoto:<id> (foto separada
    no IndexedDB/Drive). Escrita NÃO muda: foto nova continua data: base64
    como hoje. Referência nunca é apagada por estar em branco/offline. */
@@ -796,7 +796,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
     ativo: true, criadoEm: hojeISO(), ultimoAcesso: null, plano: 'ilimitada', planoAte: null, termosAceitosEm: null, planoSolicitado: null,
     servidor: 'local', drive: { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false },
     ajustes: { bloquearVendaSemEstoque: false, pla: 120, petg: 80, maquina: 5, montagem: 10, margem: 1.5, margemRevenda: 100, perda: 15, embalagem: 1.5, canais: ['Feira da Lua', 'Hidrolândia', 'Abadia', 'Encomenda'] },
-    produtos: [], vendas: [], carrinho: [], orcamentos: [], contasPagar: [], movimentacoesEstoque: [], fechamentosCaixa: [], operadores: [{ id: 'op-marco', nome: 'Marco', cor: '#0d9488', ativo: true, criadoEm: hojeISO() }, { id: 'op-flavia', nome: 'Flávia', cor: '#db2777', ativo: true, criadoEm: hojeISO() }], nfeImportadas: [], ultimaImportacaoNfe: null
+    produtos: [], vendas: [], vendasExcluidas: [], carrinho: [], orcamentos: [], contasPagar: [], movimentacoesEstoque: [], fechamentosCaixa: [], operadores: [{ id: 'op-marco', nome: 'Marco', cor: '#0d9488', ativo: true, criadoEm: hojeISO() }, { id: 'op-flavia', nome: 'Flávia', cor: '#db2777', ativo: true, criadoEm: hojeISO() }], nfeImportadas: [], ultimaImportacaoNfe: null
   };
 }
 function novoProduto(d) {
@@ -879,7 +879,7 @@ async function entrarComGoogle() {
       u.plano = 'ilimitada'; u.planoAte = null; // campo plano antigo é ignorado
       u.termosAceitosEm = (dados && dados.usuario && dados.usuario.termosAceitosEm) || new Date().toISOString();
       if (dados) {
-        u.produtos = (dados.produtos || []).map(normalizarProdutoMetro); u.vendas = dados.vendas || []; u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.movimentacoesEstoque = dados.movimentacoesEstoque || []; u.fechamentosCaixa = dados.fechamentosCaixa || []; u.operadores = dados.operadores || []; garantirOperadores(u);
+        u.produtos = (dados.produtos || []).map(normalizarProdutoMetro); u.vendasExcluidas = Array.isArray(dados.vendasExcluidas) ? dados.vendasExcluidas : []; vendasExcluidasDe(u); u.vendas = (dados.vendas || []).filter(v => v && !u.vendasExcluidas.some(x => x.id === v.id)); u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || []; u.movimentacoesEstoque = dados.movimentacoesEstoque || []; u.fechamentosCaixa = dados.fechamentosCaixa || []; u.operadores = dados.operadores || []; garantirOperadores(u);
         if (dados.ajustes) u.ajustes = dados.ajustes;
         const d = garantirDrive(u);
         d.baseRevision = r.revision; d.fileId = r.fileId; d.dirty = false; d.lastSyncAt = new Date().toISOString();
@@ -1591,7 +1591,8 @@ function finalizarVendaCarrinho() {
   });
   const vendaId = uid();
   const origemVenda = origemProximaVenda || 'venda';
-  origemProximaVenda = null;
+  const orcamentoVendaId = orcamentoProximaVendaId || null;
+  origemProximaVenda = null; orcamentoProximaVendaId = null;
   Object.entries(porProduto).forEach(([produtoId, qtd]) => {
     const p = u.produtos.find(x => x.id === produtoId);
     alterarEstoque(u, p, -qtd, 'saida', origemVenda === 'orçamento convertido' ? 'Venda de orçamento convertido' : 'Venda finalizada', origemVenda, vendaId);
@@ -1602,7 +1603,7 @@ function finalizarVendaCarrinho() {
     : null;
   u.vendas.push({ id: vendaId, nome: 'Carrinho · ' + qtdItens + ' item(ns)', quantidade: itens.reduce((s, i) => s + i.quantidade, 0),
     precoUnit: qtdItens ? total / qtdItens : total, subtotal, desconto, total, canal, data, itens, cliente, pagamento, recebido: pagamento !== 'Fiado',
-    fiadoVencimento, pagamentosFiado: [], ...carimboOperador(u) });
+    fiadoVencimento, pagamentosFiado: [], origem: origemVenda, orcamentoId: orcamentoVendaId, ...carimboOperador(u) });
   u.carrinho = [];
   if ($('carrinhoDesconto')) $('carrinhoDesconto').value = '';
   if ($('carrinhoRecebido')) $('carrinhoRecebido').value = '';
@@ -3131,6 +3132,7 @@ function excluirVenda(id) {
     if (p && qtd) alterarEstoque(u, p, qtd, 'devolucao', 'Exclusão de venda (estoque devolvido)', 'exclusão de venda', v.id);
   });
   u.vendas = u.vendas.filter(x => x.id !== v.id);
+  registrarVendaExcluida(u, v.id); /* v52: tombstone p/ merge não ressuscitar */
   salvarDB();
   return true;
 }
@@ -3424,9 +3426,9 @@ function converterOrcamentoEmVenda(id) {
   if ($('clienteNome')) $('clienteNome').value = (o.cliente && o.cliente.nome) || '';
   if ($('clienteCpf')) $('clienteCpf').value = '';
   if ($('clienteTelefone')) $('clienteTelefone').value = (o.cliente && o.cliente.telefone) || '';
-  origemProximaVenda = 'orçamento convertido';
+  origemProximaVenda = 'orçamento convertido'; orcamentoProximaVendaId = o.id;
   finalizarVendaCarrinho();
-  origemProximaVenda = null;
+  origemProximaVenda = null; orcamentoProximaVendaId = null;
   if (u.vendas.length === vendasAntes) {
     const msg = ($('msgFinalizarVenda') || {}).innerHTML || '';
     return { erro: 'Não consegui finalizar a venda do orçamento. Veja a aba Vendas: os itens ficaram no carrinho para você conferir. ' + msg.replace(/<[^>]+>/g, '') };
@@ -3956,6 +3958,7 @@ function vendasPorOperador(u, vendas) {
    sem custo: tudo mora nos dados da conta (backup + Drive), com padrões
    seguros para backup antigo. Histórico de estoque começa nesta versão. */
 let origemProximaVenda = null;
+let orcamentoProximaVendaId = null; /* v52: liga venda ao orçamento p/ merge */
 let caixaSangriasTemp = [];
 let caixaDataCarregada = '';
 function dinheiro(v) { return Math.round((parseFloat(String(v ?? 0).replace(',', '.')) || 0) * 100) / 100; }
@@ -3968,6 +3971,143 @@ function estoqueIdealDe(p) { return p && p.estoqueIdeal != null ? Math.max(0, nu
 function movimentacoesDe(u) { if (!Array.isArray(u.movimentacoesEstoque)) u.movimentacoesEstoque = []; return u.movimentacoesEstoque; }
 function fechamentosDe(u) { if (!Array.isArray(u.fechamentosCaixa)) u.fechamentosCaixa = []; return u.fechamentosCaixa; }
 function garantirFase1(u) { movimentacoesDe(u); fechamentosDe(u); return u; }
+/* ---------- v52: sincronização sem perder venda ----------
+   Merge seguro no conflito: só listas append-only entram (vendas,
+   pagamentos de fiado, movimentações). Produtos/contas/fechamentos/
+   ajustes/carrinho continuam valendo o vencedor; o perdedor inteiro
+   segue guardado no backup de conflito. */
+function vendasExcluidasDe(u) {
+  if (!Array.isArray(u.vendasExcluidas)) u.vendasExcluidas = [];
+  const vistos = new Set();
+  u.vendasExcluidas = u.vendasExcluidas.filter(x => {
+    const id = x && (typeof x === 'string' ? x : x.id);
+    if (!id || vistos.has(id)) return false;
+    vistos.add(id); return true;
+  }).map(x => typeof x === 'string' ? { id: x, em: null } : { id: x.id, em: x.em || null });
+  return u.vendasExcluidas;
+}
+function registrarVendaExcluida(u, id) {
+  const lista = vendasExcluidasDe(u);
+  if (id && !lista.some(x => x.id === id)) lista.push({ id, em: new Date().toISOString() });
+  return lista;
+}
+function chavePagamentoFiado(pg) {
+  if (pg && pg.id) return 'id:' + pg.id;
+  return 'semid:' + [pg && pg.data || '', dinheiro(pg && pg.valor), pg && (pg.operadorId || pg.operadorNome) || '', pg && pg.formaPagamento || ''].join('|');
+}
+function recalcularRecebidoFiado(v) {
+  if (!v || v.pagamento !== 'Fiado') return v;
+  const pagamentos = pagamentosFiadoDe(v);
+  if (pagamentos.length) {
+    const pago = pagamentos.reduce((soma, pg) => soma + (pg.valor || 0), 0);
+    v.recebido = pago >= (v.total || 0) - 0.005;
+    v.recebidoEm = v.recebido ? pagamentos.map(pg => pg.data || '').sort().pop() || null : null;
+  }
+  return v;
+}
+const ORIGENS_MOV_OPERACIONAIS = ['venda', 'orçamento convertido', 'exclusão de venda', 'importação NF-e', 'devolução'];
+function mesclarDadosConflito(vencedor, perdedor) {
+  const resumo = { vendasIncorporadas: 0, pagamentosFiadoIncorporados: 0, movimentacoesIncorporadas: 0,
+    deltasAplicados: 0, ajustesManuais: [], orcamentosConvertidos: 0, vendasExcluidasAplicadas: 0,
+    datasCaixaReconferir: [], movSemProduto: 0 };
+  if (!vencedor || !perdedor) return resumo;
+  ['produtos', 'vendas', 'orcamentos', 'movimentacoesEstoque'].forEach(k => {
+    if (!Array.isArray(vencedor[k])) vencedor[k] = [];
+    if (!Array.isArray(perdedor[k])) perdedor[k] = [];
+  });
+  /* tombstones dos dois lados */
+  const excluidas = new Map();
+  [...vendasExcluidasDe(vencedor), ...vendasExcluidasDe(perdedor)].forEach(x => {
+    if (!excluidas.has(x.id) || (x.em && (!excluidas.get(x.id).em || x.em < excluidas.get(x.id).em))) excluidas.set(x.id, x);
+  });
+  vencedor.vendasExcluidas = [...excluidas.values()];
+  const antesVendas = vencedor.vendas.length;
+  vencedor.vendas = vencedor.vendas.filter(v => v && !excluidas.has(v.id));
+  resumo.vendasExcluidasAplicadas = antesVendas - vencedor.vendas.length;
+  /* vendas: união por id + união de pagamentos de fiado */
+  const porId = new Map(vencedor.vendas.map(v => [v.id, v]));
+  perdedor.vendas.forEach(vp => {
+    if (!vp || !vp.id || excluidas.has(vp.id)) return;
+    const atual = porId.get(vp.id);
+    if (!atual) {
+      const nova = recalcularRecebidoFiado(JSON.parse(JSON.stringify(vp)));
+      vencedor.vendas.push(nova); porId.set(nova.id, nova);
+      resumo.vendasIncorporadas++;
+      if (nova.data && !resumo.datasCaixaReconferir.includes(nova.data)) resumo.datasCaixaReconferir.push(nova.data);
+      return;
+    }
+    const chaves = new Set(pagamentosFiadoDe(atual).map(chavePagamentoFiado));
+    pagamentosFiadoDe(vp).forEach(pg => {
+      const chave = chavePagamentoFiado(pg);
+      if (chaves.has(chave)) return;
+      chaves.add(chave);
+      if (!Array.isArray(atual.pagamentosFiado)) atual.pagamentosFiado = [];
+      atual.pagamentosFiado.push(JSON.parse(JSON.stringify(pg)));
+      resumo.pagamentosFiadoIncorporados++;
+      const dataPg = pg.data || atual.data;
+      if (dataPg && !resumo.datasCaixaReconferir.includes(dataPg)) resumo.datasCaixaReconferir.push(dataPg);
+    });
+    /* fiado antigo quitado sem lista de pagamentos em um dos lados */
+    if (!pagamentosFiadoDe(atual).length && !pagamentosFiadoDe(vp).length && vp.recebido && !atual.recebido) {
+      atual.recebido = true; atual.recebidoEm = vp.recebidoEm || atual.recebidoEm || null;
+      resumo.pagamentosFiadoIncorporados++;
+    }
+    recalcularRecebidoFiado(atual);
+  });
+  /* movimentações novas: histórico append-only; delta só operacional
+     e só em produto que existe no vencedor (nunca ressuscita apagado) */
+  const movIds = new Set(vencedor.movimentacoesEstoque.map(m => m && m.id));
+  const produtosPorId = new Map(vencedor.produtos.map(p => [p.id, p]));
+  perdedor.movimentacoesEstoque.forEach(mp => {
+    if (!mp || !mp.id || movIds.has(mp.id)) return;
+    movIds.add(mp.id);
+    vencedor.movimentacoesEstoque.push(JSON.parse(JSON.stringify(mp)));
+    resumo.movimentacoesIncorporadas++;
+    const delta = numeroFlexivel(mp.delta);
+    if (!delta) return;
+    if (mp.origem === 'ajuste manual') {
+      resumo.ajustesManuais.push({ produtoNome: mp.produtoNome || 'Produto', delta });
+      return;
+    }
+    if (!ORIGENS_MOV_OPERACIONAIS.includes(mp.origem) && mp.tipo !== 'devolucao') return;
+    const p = produtosPorId.get(mp.produtoId);
+    if (!p) { resumo.movSemProduto++; return; }
+    p.estoque = arredondarQtd((p.estoque || 0) + delta);
+    resumo.deltasAplicados++;
+  });
+  /* orçamento cuja venda já existe não pode converter de novo */
+  const vendaIds = new Set(vencedor.vendas.map(v => v.id));
+  const orcConvertidos = new Map();
+  vencedor.vendas.forEach(v => { if (v.orcamentoId) orcConvertidos.set(v.orcamentoId, v.id); });
+  perdedor.orcamentos.forEach(o => {
+    if (o && o.status === 'convertido' && o.vendaId && vendaIds.has(o.vendaId)) orcConvertidos.set(o.id, o.vendaId);
+  });
+  vencedor.orcamentos.forEach(o => {
+    if (o && o.status !== 'convertido' && orcConvertidos.has(o.id)) {
+      o.status = 'convertido'; o.vendaId = orcConvertidos.get(o.id);
+      resumo.orcamentosConvertidos++;
+    }
+  });
+  resumo.datasCaixaReconferir.sort();
+  return resumo;
+}
+function textoResumoMergeSync(r) {
+  if (!r) return '';
+  const partes = [];
+  if (r.vendasIncorporadas) partes.push(r.vendasIncorporadas + ' venda(s) do outro aparelho incorporada(s)');
+  if (r.pagamentosFiadoIncorporados) partes.push(r.pagamentosFiadoIncorporados + ' pagamento(s) de fiado incorporado(s)');
+  if (r.movimentacoesIncorporadas) partes.push(r.movimentacoesIncorporadas + ' movimentação(ões) de estoque incorporada(s)');
+  if (r.vendasExcluidasAplicadas) partes.push(r.vendasExcluidasAplicadas + ' venda(s) excluída(s) mantida(s) excluída(s)');
+  if (r.orcamentosConvertidos) partes.push(r.orcamentosConvertidos + ' orçamento(s) marcado(s) como convertido(s)');
+  let txt = partes.length ? 'Merge seguro: ' + partes.join('; ') + '.' : 'Nenhuma venda/movimentação nova para incorporar.';
+  if (r.ajustesManuais && r.ajustesManuais.length)
+    txt += ' ⚠ Ajuste(s) manual(is) de estoque do outro aparelho NÃO aplicado(s), confira: ' +
+      r.ajustesManuais.map(a => a.produtoNome + ' (' + (a.delta > 0 ? '+' : '') + a.delta + ')').join(', ') + '.';
+  if (r.datasCaixaReconferir && r.datasCaixaReconferir.length)
+    txt += ' Reconferir o caixa do(s) dia(s): ' + r.datasCaixaReconferir.map(formatarDataBR).join(', ') + '.';
+  return txt;
+}
+
 const ROTULO_MOVIMENTO = { entrada: 'Entrada', saida: 'Saída', ajuste: 'Ajuste', perda: 'Perda', devolucao: 'Devolução' };
 function registrarMovimentacaoEstoque(u, p, delta, tipo, motivo, origem, refId, antes, depois) {
   if (!u || !p || !delta) return null;
@@ -4818,7 +4958,7 @@ function montarDadosBackup(tipo) {
     backup: { tipo: tipo || 'arquivo', data: hojeLocalISO(), criadoEm: agora,
       produtos: (u.produtos || []).length, vendas: (u.vendas || []).length },
     usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' },
-    ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, carrinho: carrinhoDe(u),
+    ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, vendasExcluidas: vendasExcluidasDe(u), carrinho: carrinhoDe(u),
     orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u),
     movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u),
     operadores: garantirOperadores(u), nfeImportadas: u.nfeImportadas || [],
@@ -4831,7 +4971,10 @@ function aplicarDadosBackup(dados) {
   if (!dados || !Array.isArray(dados.produtos) || !Array.isArray(dados.vendas))
     throw new Error('formato inválido');
   const u = usuarioAtual();
-  u.produtos = dados.produtos.map(normalizarProdutoMetro); u.vendas = dados.vendas;
+  u.produtos = dados.produtos.map(normalizarProdutoMetro);
+  u.vendasExcluidas = Array.isArray(dados.vendasExcluidas) ? dados.vendasExcluidas : [];
+  vendasExcluidasDe(u);
+  u.vendas = dados.vendas.filter(v => v && !u.vendasExcluidas.some(x => x.id === v.id));
   u.carrinho = dados.carrinho || [];
   u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || [];
   u.movimentacoesEstoque = dados.movimentacoesEstoque || [];
@@ -4916,18 +5059,29 @@ function garantirDrive(u) {
   if (!u.drive) u.drive = { auto: true, dirty: false, baseRevision: 0, fileId: null, lastSyncAt: null, localUpdatedAt: null, conectadoAntes: false };
   return u.drive;
 }
-function montarPayloadDrive(revision) {
+function deviceIdAtual() {
+  try {
+    let d = localStorage.getItem('nvprint3d_device_id');
+    if (!d) { d = uid(); localStorage.setItem('nvprint3d_device_id', d); }
+    return d;
+  } catch (e) { return 'sem-device-id'; }
+}
+function montarPayloadDrive(revision, syncToken) {
   const u = usuarioAtual();
+  const d = garantirDrive(u);
+  /* v52: token único por upload — se a resposta do Drive cair depois de
+     gravar, o aparelho reconhece o próprio envio e não gera autoconflito. */
+  if (syncToken) d.ultimoSyncToken = syncToken;
   return { app: 'NVPrint3d Comercial', versao: 2, exportadoEm: new Date().toISOString(),
-    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u), operadores: garantirOperadores(u), carrinho: carrinhoDe(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
+    usuario: { nome: u.nome, email: u.email, senhaHash: u.senhaHash, papel: u.papel, termosAceitosEm: u.termosAceitosEm, googleSub: u.googleSub || null, provedor: u.provedor || 'email' }, ajustes: u.ajustes, produtos: u.produtos, vendas: u.vendas, vendasExcluidas: vendasExcluidasDe(u), orcamentos: orcamentosDe(u), contasPagar: contasPagarDe(u), movimentacoesEstoque: movimentacoesDe(u), fechamentosCaixa: fechamentosDe(u), operadores: garantirOperadores(u), carrinho: carrinhoDe(u), nfeImportadas: u.nfeImportadas || [], ultimaImportacaoNfe: u.ultimaImportacaoNfe || null,
     plano: 'ilimitada', planoAte: null,
-    sync: { revision, updatedAt: new Date().toISOString(), appVersao: APP_VERSAO, recursos: RECURSOS_APP, deviceId: (localStorage.getItem('nvprint3d_device_id') || (() => { const d = uid(); localStorage.setItem('nvprint3d_device_id', d); return d; })()) } };
+    sync: { revision, updatedAt: new Date().toISOString(), appVersao: APP_VERSAO, recursos: RECURSOS_APP, deviceId: deviceIdAtual(), syncToken: syncToken || d.ultimoSyncToken || null } };
 }
 window.NVDriveContexto = function () {
   const u = usuarioAtual(); if (!u) return null;
   const d = garantirDrive(u);
   return {
-    email: u.email, dirty: !!d.dirty, baseRevision: d.baseRevision || 0, localUpdatedAt: d.localUpdatedAt,
+    email: u.email, dirty: !!d.dirty, baseRevision: d.baseRevision || 0, localUpdatedAt: d.localUpdatedAt, deviceId: deviceIdAtual(), ultimoSyncToken: d.ultimoSyncToken || null,
     guardarBackupConflito: function (perdedor, vencedor) {
       try {
         const chave = 'nvprint3d_conflito_backup_' + u.email;
@@ -4935,11 +5089,19 @@ window.NVDriveContexto = function () {
       } catch (e) {}
     },
     montarPayload: montarPayloadDrive,
+    /* v52: incorpora vendas/movimentações do perdedor no vencedor antes
+       de baixar/enviar; perdedor inteiro continua no backup de conflito. */
+    mesclarConflito: function (vencedor, remoto) {
+      if (vencedor === 'drive') return mesclarDadosConflito(remoto, montarPayloadDrive(d.baseRevision));
+      const resumo = mesclarDadosConflito(u, remoto);
+      salvarDB(); /* incorporado neste aparelho: sobe no envio seguinte */
+      return resumo;
+    },
     aplicarRemoto: function (remoto, revision, fileId) {
       if (!remoto || !Array.isArray(remoto.produtos) || !Array.isArray(remoto.vendas)) throw new Error('Arquivo do Drive inválido.');
       window.__nvAplicandoRemoto = true;
       try {
-        u.produtos = (remoto.produtos || []).map(normalizarProdutoMetro); u.vendas = remoto.vendas; u.orcamentos = remoto.orcamentos || []; u.contasPagar = remoto.contasPagar || []; u.movimentacoesEstoque = remoto.movimentacoesEstoque || []; u.fechamentosCaixa = remoto.fechamentosCaixa || []; u.operadores = remoto.operadores || []; garantirOperadores(u); u.nfeImportadas = remoto.nfeImportadas || u.nfeImportadas || []; u.ultimaImportacaoNfe = remoto.ultimaImportacaoNfe || null;
+        u.produtos = (remoto.produtos || []).map(normalizarProdutoMetro); u.vendasExcluidas = Array.isArray(remoto.vendasExcluidas) ? remoto.vendasExcluidas : []; vendasExcluidasDe(u); u.vendas = remoto.vendas.filter(v => v && !u.vendasExcluidas.some(x => x.id === v.id)); u.orcamentos = remoto.orcamentos || []; u.contasPagar = remoto.contasPagar || []; u.movimentacoesEstoque = remoto.movimentacoesEstoque || []; u.fechamentosCaixa = remoto.fechamentosCaixa || []; u.operadores = remoto.operadores || []; garantirOperadores(u); u.nfeImportadas = remoto.nfeImportadas || u.nfeImportadas || []; u.ultimaImportacaoNfe = remoto.ultimaImportacaoNfe || null;
         if (remoto.ajustes) u.ajustes = { ...u.ajustes, ...remoto.ajustes, canais: remoto.ajustes.canais || u.ajustes.canais || [] };
         if (remoto.usuario && remoto.usuario.googleSub) u.googleSub = remoto.usuario.googleSub;
         u.plano = 'ilimitada'; u.planoAte = null; // plano antigo do Drive é ignorado
@@ -5002,10 +5164,11 @@ function atualizarStatusDrive(r) {
   atualizarStatusSalvamento(r);
 }
 
-window.NVDriveAvisoConflito = function (vencedor) {
+window.NVDriveAvisoConflito = function (vencedor, remoto, merge) {
   alert('Conflito entre aparelhos resolvido pela última alteração: valeu a versão ' +
     (vencedor === 'drive' ? 'do Drive (outro aparelho)' : 'deste aparelho') +
-    '. A outra versão ficou guardada como backup de conflito neste aparelho.');
+    '. A outra versão ficou guardada como backup de conflito neste aparelho.' +
+    (merge ? '\n\n' + textoResumoMergeSync(merge) : ''));
 };
 async function recuperarContaDrive() {
   const email = ($('loginEmail').value || '').trim().toLowerCase();
@@ -5024,7 +5187,7 @@ async function recuperarContaDrive() {
       u.googleSub = (dados.usuario && dados.usuario.googleSub) || null;
       db.usuarios.push(u);
     }
-    u.produtos = (dados.produtos || []).map(normalizarProdutoMetro); u.vendas = dados.vendas || [];
+    u.produtos = (dados.produtos || []).map(normalizarProdutoMetro); u.vendasExcluidas = Array.isArray(dados.vendasExcluidas) ? dados.vendasExcluidas : []; vendasExcluidasDe(u); u.vendas = (dados.vendas || []).filter(v => v && !u.vendasExcluidas.some(x => x.id === v.id));
     u.orcamentos = dados.orcamentos || []; u.contasPagar = dados.contasPagar || [];
     u.movimentacoesEstoque = dados.movimentacoesEstoque || []; u.fechamentosCaixa = dados.fechamentosCaixa || []; u.operadores = dados.operadores || []; garantirOperadores(u);
     u.nfeImportadas = dados.nfeImportadas || []; u.ultimaImportacaoNfe = dados.ultimaImportacaoNfe || null;

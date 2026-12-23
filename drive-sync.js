@@ -17,6 +17,7 @@
   // Marco: cole aqui o Client ID público (ou no campo em Ajustes > Drive).
   const CLIENT_ID_PADRAO = '82790286133-5rfd1lsf8k5n25sig7djf8hin1mignar.apps.googleusercontent.com';
   let token = null, tokenExpiraEm = 0, clienteToken = null, escopoClienteToken = '', escopoConcedido = '', sincronizando = false, timerAuto = null, pendente = null, carregandoGIS = null;
+  const etagsPorId = {}; /* v52: ETag capturado no download p/ If-Match */
 
   function clientId() {
     try { return (localStorage.getItem(CHAVE_CLIENT_ID) || CLIENT_ID_PADRAO || '').trim(); }
@@ -131,7 +132,10 @@
     if (!r.ok) {
       let detalhe = '';
       try { const j = await r.json(); detalhe = (j.error && (j.error.message || j.error.status)) || ''; } catch (e) {}
-      throw new Error('Drive respondeu ' + r.status + (detalhe ? ' (' + detalhe + ')' : '') + '. Tente de novo.');
+      const erro = new Error('Drive respondeu ' + r.status + (detalhe ? ' (' + detalhe + ')' : '') + '. Tente de novo.');
+      erro.status = r.status;
+      if (r.status === 412) erro.codigo = 'drive-412';
+      throw erro;
     }
     return r;
   }
@@ -191,14 +195,34 @@
       return !mensal;
     });
   }
+  /* v52 trava otimista: pede headRevisionId na listagem e captura o ETag
+     do download. O PATCH vai com If-Match quando há ETag; sem ETag, a
+     rechecagem de headRevisionId/modifiedTime antes do PATCH é a trava
+     (a API nem sempre devolve ETag utilizável no appDataFolder). */
+  function cabecalhosEnvio(etag) {
+    return etag ? { 'If-Match': etag } : {};
+  }
+  function arquivoDriveMudou(antes, depois) {
+    if (!antes || !depois) return !!antes !== !!depois;
+    if (antes.id !== depois.id) return true;
+    if (antes.headRevisionId && depois.headRevisionId) return antes.headRevisionId !== depois.headRevisionId;
+    return (antes.modifiedTime || '') !== (depois.modifiedTime || '');
+  }
+  function ehConflito412(e) { return !!(e && (e.status === 412 || e.codigo === 'drive-412')); }
   async function acharArquivo(nome) {
     const q = encodeURIComponent("name='" + nome + "' and trashed=false");
-    const r = await api('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=' + q + '&fields=files(id,name,modifiedTime,size)');
+    const r = await api('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=' + q + '&fields=files(id,name,modifiedTime,size,headRevisionId)');
     const j = await r.json();
-    return (j.files && j.files[0]) || null;
+    const arq = (j.files && j.files[0]) || null;
+    if (arq && etagsPorId[arq.id]) arq.etag = etagsPorId[arq.id];
+    return arq;
   }
   async function baixarArquivo(id) {
     const r = await api('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media');
+    try {
+      const etag = r.headers && r.headers.get && r.headers.get('etag');
+      if (etag) etagsPorId[id] = etag;
+    } catch (e) {}
     return r.json();
   }
   /* v51 Etapa A: leitura de foto separada nvfoto-<id>.json no
@@ -213,11 +237,11 @@
     const dataUrl = typeof dados === 'string' ? dados : (dados && (dados.dataUrl || dados.foto)) || null;
     return dataUrl && /^data:image\//i.test(dataUrl) ? dataUrl : null;
   }
-  async function enviarArquivo(nome, idExistente, dados, appProperties, parents) {
+  async function enviarArquivo(nome, idExistente, dados, appProperties, parents, opcoes) {
     const corpo = JSON.stringify(dados);
     if (idExistente && !appProperties) {
       await api('https://www.googleapis.com/upload/drive/v3/files/' + idExistente + '?uploadType=media',
-        { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: corpo });
+        { method: 'PATCH', headers: Object.assign({ 'Content-Type': 'application/json' }, cabecalhosEnvio(opcoes && opcoes.ifMatch)), body: corpo });
       return idExistente;
     }
     const limite = 'nvprint3d' + Date.now();
@@ -231,7 +255,7 @@
       ? 'https://www.googleapis.com/upload/drive/v3/files/' + idExistente + '?uploadType=multipart&fields=id'
       : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
     const r = await api(url,
-      { method: idExistente ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + limite }, body: multipart });
+      { method: idExistente ? 'PATCH' : 'POST', headers: Object.assign({ 'Content-Type': 'multipart/related; boundary=' + limite }, idExistente ? cabecalhosEnvio(opcoes && opcoes.ifMatch) : {}), body: multipart });
     return (await r.json()).id;
   }
   function mapearBackup(f, destino) {
@@ -386,6 +410,9 @@
   }
 
   /* sincroniza o usuário atual usando os ganchos do app.js */
+  function novoSyncToken() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
   async function sincronizar(opcoes) {
     opcoes = opcoes || {};
     if (sincronizando) return { acao: 'ocupado' };
@@ -395,32 +422,75 @@
     try {
       await conectar(!!opcoes.interativo);
       const nome = await nomeArquivo(ctx.email);
-      const arq = await acharArquivo(nome);
-      const remoto = arq ? await baixarArquivo(arq.id) : null;
-      const revRemota = remoto && remoto.sync ? (remoto.sync.revision || 0) : (remoto ? 1 : 0);
+      let arq = await acharArquivo(nome);
+      let remoto = arq ? await baixarArquivo(arq.id) : null;
+      let revRemota = remoto && remoto.sync ? (remoto.sync.revision || 0) : (remoto ? 1 : 0);
+      const tLocal = () => Date.parse(ctx.localUpdatedAt || 0) || 0;
+      const tRemoto = () => Date.parse(remoto && remoto.sync && remoto.sync.updatedAt || 0) || 0;
+      /* v52: upload anterior gravou no Drive mas a resposta caiu —
+         remoto é do próprio aparelho/token e não há alteração mais
+         nova aqui: só marca sincronizado, sem autoconflito. */
+      if (remoto && remoto.sync && ctx.deviceId && remoto.sync.deviceId === ctx.deviceId &&
+          ctx.ultimoSyncToken && remoto.sync.syncToken === ctx.ultimoSyncToken &&
+          revRemota > ctx.baseRevision && (!ctx.dirty || tLocal() <= tRemoto())) {
+        ctx.marcarSincronizado(revRemota, arq.id);
+        return { acao: 'nada', revision: revRemota, autoconflitoEvitado: true };
+      }
       let acao = decidir({ dirty: ctx.dirty, baseRevision: ctx.baseRevision }, remoto ? { revision: revRemota } : null);
       if (opcoes.forcarEnvio) acao = 'enviar';
       if (opcoes.forcarBaixar && remoto) acao = 'baixar';
-      if (acao === 'conflito') {
-        // Marco: vale a última alteração, com aviso e backup da versão perdedora.
-        const tRemoto = Date.parse(remoto && remoto.sync && remoto.sync.updatedAt || 0) || 0;
-        const tLocal = Date.parse(ctx.localUpdatedAt || 0) || 0;
-        const vencedor = tLocal >= tRemoto ? 'aparelho' : 'drive';
+      let merge = null;
+      const resolverConflito = () => {
+        // Marco: vale a última alteração, com aviso, backup da versão
+        // perdedora e merge seguro de vendas/movimentações (v52).
+        const vencedor = tLocal() >= tRemoto() ? 'aparelho' : 'drive';
         if (ctx.guardarBackupConflito) ctx.guardarBackupConflito(vencedor === 'drive' ? ctx.montarPayload(ctx.baseRevision) : remoto, vencedor);
-        if (global.NVDriveAvisoConflito) global.NVDriveAvisoConflito(vencedor, remoto);
-        acao = vencedor === 'drive' ? 'baixar' : 'enviar';
+        if (ctx.mesclarConflito) merge = ctx.mesclarConflito(vencedor, remoto);
+        if (global.NVDriveAvisoConflito) global.NVDriveAvisoConflito(vencedor, remoto, merge);
         opcoes._conflitoResolvido = vencedor;
-      }
+        return vencedor === 'drive' ? 'baixar' : 'enviar';
+      };
+      if (acao === 'conflito') acao = resolverConflito();
       if (acao === 'baixar') {
         ctx.aplicarRemoto(remoto, revRemota, arq.id);
-        return { acao: 'baixou', revision: revRemota, conflito: opcoes._conflitoResolvido || null };
+        return { acao: 'baixou', revision: revRemota, conflito: opcoes._conflitoResolvido || null, merge };
       }
       if (acao === 'enviar') {
-        const novaRev = Math.max(ctx.baseRevision, revRemota) + 1;
-        const dados = ctx.montarPayload(novaRev);
-        const id = await enviarArquivo(nome, arq && arq.id, dados);
-        ctx.marcarSincronizado(novaRev, id);
-        return { acao: 'enviou', revision: novaRev, conflito: opcoes._conflitoResolvido || null };
+        for (let tentativa = 0; tentativa < 2; tentativa++) {
+          const novaRev = Math.max(ctx.baseRevision, revRemota) + 1;
+          const tokenUpload = novoSyncToken();
+          const dados = ctx.montarPayload(novaRev, tokenUpload);
+          try {
+            /* trava otimista: rechecagem antes do PATCH */
+            if (arq && tentativa === 0) {
+              const conferido = await acharArquivo(nome);
+              if (arquivoDriveMudou(arq, conferido)) {
+                const e = new Error('Arquivo do Drive mudou durante a sincronização.');
+                e.codigo = 'drive-412'; e.status = 412;
+                throw e;
+              }
+              arq = conferido || arq;
+            }
+            const id = await enviarArquivo(nome, arq && arq.id, dados, null, null,
+              { ifMatch: (arq && (arq.etag || etagsPorId[arq.id])) || null });
+            ctx.marcarSincronizado(novaRev, id);
+            return { acao: 'enviou', revision: novaRev, conflito: opcoes._conflitoResolvido || null, merge };
+          } catch (e) {
+            if (!ehConflito412(e) || tentativa === 1) throw e;
+            /* 412/mudou no meio: relê o remoto e resolve como conflito
+               (merge + backup), nunca sobrescreve no escuro. */
+            arq = await acharArquivo(nome);
+            remoto = arq ? await baixarArquivo(arq.id) : null;
+            revRemota = remoto && remoto.sync ? (remoto.sync.revision || 0) : (remoto ? 1 : 0);
+            if (!remoto) continue;
+            acao = resolverConflito();
+            if (acao === 'baixar') {
+              ctx.aplicarRemoto(remoto, revRemota, arq.id);
+              return { acao: 'baixou', revision: revRemota, conflito: opcoes._conflitoResolvido || null, merge };
+            }
+          }
+        }
+        throw new Error('Conflito de sincronização repetido: nada foi sobrescrito. Tente sincronizar de novo.');
       }
       ctx.marcarSincronizado(ctx.baseRevision, arq && arq.id);
       return { acao: 'nada', revision: ctx.baseRevision };
@@ -443,7 +513,7 @@
     }, 8000);
   }
 
-  const apiPublica = { ESCOPO, ESCOPO_LOGIN, clientId, definirClientId, configurado, conectado, conectar, entrarComGoogle, desconectar, sincronizar, agendarAuto, decidir, nomeArquivo, nomeBackup, dataDoNomeBackup, backupsParaApagar, listarBackups, backupDiario, criarBackupSeguranca, baixarBackup, ativarPastaBackup, temEscopoBackup, nomeBackupVisivel, nomeUnicoBackup, horaLocalHHMM, PASTA_BACKUP, ESCOPO_BACKUP, baixarPorEmail, nomeFotoDrive, baixarFoto };
+  const apiPublica = { ESCOPO, ESCOPO_LOGIN, clientId, definirClientId, configurado, conectado, conectar, entrarComGoogle, desconectar, sincronizar, agendarAuto, decidir, nomeArquivo, nomeBackup, dataDoNomeBackup, backupsParaApagar, listarBackups, backupDiario, criarBackupSeguranca, baixarBackup, ativarPastaBackup, temEscopoBackup, nomeBackupVisivel, nomeUnicoBackup, horaLocalHHMM, PASTA_BACKUP, ESCOPO_BACKUP, baixarPorEmail, nomeFotoDrive, baixarFoto, cabecalhosEnvio, arquivoDriveMudou, ehConflito412, novoSyncToken };
   global.NVDrive = apiPublica;
   if (typeof module !== 'undefined' && module.exports) module.exports = apiPublica;
 })(typeof window !== 'undefined' ? window : globalThis);
