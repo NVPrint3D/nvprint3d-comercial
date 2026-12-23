@@ -47,7 +47,7 @@
     if (carregandoGIS) return carregandoGIS;
     carregandoGIS = new Promise((ok, falha) => {
       const limite = setTimeout(() => { carregandoGIS = null; falha(new Error('O login do Google demorou demais para carregar. Confira a internet e tente de novo.')); }, 12000);
-      const pronto = () => { clearTimeout(limite); (global.google && google.accounts && google.accounts.oauth2) ? ok() : falha(new Error('Login do Google não carregou. Recarregue a página e tente de novo.')); };
+      const pronto = () => { clearTimeout(limite); if (global.google && google.accounts && google.accounts.oauth2) ok(); else { carregandoGIS = null; falha(new Error('Login do Google não carregou. Confira a internet e tente de novo.')); } };
       const existente = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
       if (existente) { existente.addEventListener('load', pronto); existente.addEventListener('error', () => { clearTimeout(limite); carregandoGIS = null; falha(new Error('Não consegui carregar o login do Google. Confira a internet.')); }); return; }
       const s = document.createElement('script');
