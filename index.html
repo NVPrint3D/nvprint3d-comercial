@@ -317,9 +317,9 @@
         <input id="pCategoria" placeholder="Automática pelo nome — ex.: Papelaria, Vestuário, Calçados">
         <div class="grid2">
           <div><label for="pPreco" id="labelPPreco">Preço de venda (R$)</label>
-          <input id="pPreco" type="number" min="0" step="0.01" placeholder="70,00"></div>
+          <input id="pPreco" type="text" inputmode="decimal" min="0" step="0.01" placeholder="70,00"></div>
           <div><label for="pCusto" id="labelPCusto">Custo (R$)</label>
-          <input id="pCusto" type="number" min="0" step="0.01" placeholder="Custo de compra"></div>
+          <input id="pCusto" type="text" inputmode="decimal" min="0" step="0.01" placeholder="Custo de compra"></div>
         </div>
         <div class="grid2">
           <div><label for="pCustoNota">🔒 Custo da nota (somente leitura)</label>
@@ -337,11 +337,11 @@
         </div>
         <div class="grid2">
           <div><label for="pEstoque" id="labelPEstoque">Estoque (unidades)</label>
-          <input id="pEstoque" type="number" min="0" step="0.1" placeholder="5"></div>
+          <input id="pEstoque" type="text" inputmode="decimal" min="0" step="0.1" placeholder="5"></div>
           <div><label for="pEstoqueMinimo">Estoque mínimo (alerta repor)</label>
-          <input id="pEstoqueMinimo" type="number" min="0" step="0.1" value="2"></div>
+          <input id="pEstoqueMinimo" type="text" inputmode="decimal" min="0" step="0.1" value="2"></div>
           <div><label for="pEstoqueIdeal">Estoque ideal (alvo da reposição, 0 = não definido)</label>
-          <input id="pEstoqueIdeal" type="number" min="0" step="0.1" value="0"></div>
+          <input id="pEstoqueIdeal" type="text" inputmode="decimal" min="0" step="0.1" value="0"></div>
         </div>
         <div class="card" style="margin:12px 0">
           <strong>Vende/mostra preço por medida</strong>
@@ -360,11 +360,11 @@
               <option value="pct">Pacote/caixa (pct)</option>
             </select></div>
             <div><label for="pComprimentoRolo" id="labelPComprimentoRolo">Quantidade na embalagem</label>
-            <input id="pComprimentoRolo" type="number" min="0" step="any" value="1" placeholder="Ex.: 10 m, 500 g, 1 L, 12 un"></div>
+            <input id="pComprimentoRolo" type="text" inputmode="decimal" min="0" step="any" value="1" placeholder="Ex.: 10 m, 500 g, 1 L, 12 un"></div>
           </div>
           <div class="grid2">
             <div><label for="pPrecoMetro" id="labelPPrecoMetro">Preço de venda por unidade (R$/un)</label>
-            <input id="pPrecoMetro" type="number" min="0" step="any" placeholder="Automático: embalagem ÷ quantidade"></div>
+            <input id="pPrecoMetro" type="text" inputmode="decimal" min="0" step="any" placeholder="Automático: embalagem ÷ quantidade"></div>
             <div><label for="pPercentualMetro" id="labelPPercentualMetro">% sobre o custo/un</label>
             <input id="pPercentualMetro" type="text" inputmode="decimal" placeholder="Ex.: 100 = dobro do custo por medida"></div>
           </div>
@@ -374,9 +374,9 @@
         </div>
         <div class="grid2">
           <div><label for="pUnidadesPacote">Unidades por pacote</label>
-            <input id="pUnidadesPacote" type="number" min="1" step="1" value="1" placeholder="Ex.: 12 = caixa c/12"></div>
+            <input id="pUnidadesPacote" type="text" inputmode="decimal" min="1" step="1" value="1" placeholder="Ex.: 12 = caixa c/12"></div>
           <div><label for="pPrecoPacote">Preço do pacote (R$, opcional)</label>
-            <input id="pPrecoPacote" type="number" min="0" step="0.01" placeholder="Vender a caixa também"></div>
+            <input id="pPrecoPacote" type="text" inputmode="decimal" min="0" step="0.01" placeholder="Vender a caixa também"></div>
         </div>
         <label for="pFornecedor">Fornecedor</label>
         <input id="pFornecedor" placeholder="Opcional">
