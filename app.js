@@ -14,7 +14,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
    Drive e API de imagem (dado não confiável). Só http(s), data:image e blob;
    qualquer outro esquema (javascript:, data:text/html...) vira vazio, e o
    resultado ainda passa por esc() p/ aspas não quebrarem o atributo. */
-const APP_VERSAO = 54;
+const APP_VERSAO = 55;
 const RECURSOS_APP = ['nvfoto-leitura', 'sync-sem-perder-venda'];
 /* v51 Etapa A fotos: SÓ LEITURA de referência nvfoto:<id> (foto separada
    no IndexedDB/Drive). Escrita NÃO muda: foto nova continua data: base64
@@ -143,7 +143,7 @@ function formatarQtd(v, unidade) {
   const txt = Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',');
   return unidade ? txt + ' ' + unidade : txt;
 }
-const REGRA_MEDIDA_VERSAO = 54; /* v54: cetim/contact RL em un/pct c/comprimento volta a metro (carimbo+gate v50) */
+const REGRA_MEDIDA_VERSAO = 55; /* v55: reconciliação única de medida (cadastrados + futuros) */
 /* v50: gate de migração automática — regra de versão MENOR que a gravada
    no produto não reaplica (aparelho com código velho não desfaz migração
    nova; carimbo nunca rebaixa). Regra atual/futura (>= carimbo) pode rodar,
@@ -297,6 +297,7 @@ function alertaErroEscalaPrecoMedida(p) {
      (giz R$ 0,50/un vs derivado R$ 0,18). Só alerta se o preço por medida
      está colado no preço da embalagem (>= 40% dela) ou a diferença é
      grande (>= R$ 0,50). Razão <0,5 continua alertando sempre. */
+  if (razao > 2 && pm <= 0.9 && pm < numeroFlexivel(p.preco) * 0.4) return ''; /* piso mínimo de balcão R$ 0,90 */
   if (razao > 2 && !(pm >= numeroFlexivel(p.preco) * 0.4 || (pm - derivado) >= 0.5)) return '';
   const simb = simboloMedida(medidaPrecoDe(p));
   return 'Possível erro de escala: preço por ' + nomeMedida(medidaPrecoDe(p)) + ' ' + BRLMedida(pm) + '/' + simb +
@@ -473,13 +474,132 @@ function corrigirRoloMetroMedidaErrada(p) {
     ' = ' + BRLMedida(p.precoMedida) + '/m' + (manual ? ' (seu preço manual foi mantido como preço/metro)' : '') + ' — confira no Editar.';
   return true;
 }
-function normalizarProdutoMetro(p) {
+/* v55: RECONCILIAÇÃO ÚNICA de medida — mesma regra para produto já
+   cadastrado (qualquer estado gravado nas v46-v54, inclusive carimbado
+   54 sem corrigir), importação NF-e futura, reimportação e cadastro
+   manual novo. Causa raiz dos casos repetidos: várias autocorreções
+   parciais disputando (pacote x metro x formulário), cada uma carimbando
+   a versão mesmo sem corrigir, e a correção de leitura não subindo ao
+   Drive (outro aparelho devolvia o estado errado). Prioridade:
+   1) rolo RL/ROLO com comprimento = metro, sempre;
+   2) pacote com marcador no nome + evidência (unidade da nota de
+      embalagem, importado, unidadesPacote/precoPacote gravados ou já
+      em un/pct) = unidade c/N do marcador EXTERNO (DP.C/100 vence o
+      C/7 do envelope Panini);
+   3) pct c/N vira un c/N; medida sem quantidade infere ou limpa;
+      un c/1 é produto normal (formulário não polui o cadastro).
+   Medida fracionada escolhida (kg/g/L/ml/cm) é respeitada. Preço
+   manual plausível é preservado; preço derivado da quantidade errada
+   (pm x qtdAntiga ≈ preço da embalagem) é recalculado. Estoque nunca
+   é multiplicado aqui. Idempotente. */
+function reconciliarMedidaProduto(p, opcoes) {
+  if (!p || p.tipo === '3d') return false;
+  const op = opcoes || {};
+  const foto = () => JSON.stringify([p.medidaPreco, p.quantidadeEmbalagem, p.preco, p.custo, p.precoMedida, !!p.precoMedidaManual,
+    p.unidadesPacote, p.precoPacote, p.custoPacote, !!p.vendePorMetro, !!p.sugestaoMetro, p.comprimentoRoloMetros, p.avisoCorrecaoMedida || '']);
+  const antes = foto();
+  reverterCetimUnAutomatico(p);
+  const medida = medidaValida(p.medidaPreco);
+  const qtd = numeroFlexivel(p.quantidadeEmbalagem);
+  const precoPacote = numeroFlexivel(p.precoPacote), custoPacote = numeroFlexivel(p.custoPacote);
+  const pmSalvo = Math.max(0, numeroFlexivel(p.precoMedida));
+  const det = detectarRoloMetro(p.nome, p.unidadeNota);
+  if (det) {
+    const comp = det.comprimentoMetros;
+    const estrutural = medida !== 'm' || Math.abs(qtd - comp) > 0.001 || (parseInt(p.unidadesPacote) || 1) !== 1;
+    if (precoPacote > 0 && numeroFlexivel(p.preco) > 0 && numeroFlexivel(p.preco) < precoPacote * 0.99) p.preco = precoPacote;
+    if (custoPacote > 0 && numeroFlexivel(p.custo) > 0 && numeroFlexivel(p.custo) < custoPacote * 0.99 && !p.custoManual) p.custo = custoPacote;
+    if (numeroFlexivel(p.custoNota) > 0 && custoPacote > 0 && Math.abs(numeroFlexivel(p.custoNota) - custoPacote / comp) < 0.011) p.custoNota = custoPacote;
+    const derivado = numeroFlexivel(p.preco) > 0 ? arredondarPrecoMedida(numeroFlexivel(p.preco) / comp, 'm') : 0;
+    const manualPlausivel = !!p.precoMedidaManual && pmSalvo > 0 && derivado > 0 &&
+      pmSalvo / derivado >= 0.5 && pmSalvo / derivado <= 2 &&
+      !(qtd > 0 && Math.abs(qtd - comp) > 0.001 && Math.abs(pmSalvo * qtd - numeroFlexivel(p.preco)) <= Math.max(0.05, numeroFlexivel(p.preco) * 0.05));
+    p.medidaPreco = 'm'; p.quantidadeEmbalagem = comp; p.comprimentoRoloMetros = comp;
+    if (numeroFlexivel(p.estoque) > 0 && !p.vendePorMetro) { p.sugestaoMetro = true; }
+    else { p.vendePorMetro = true; p.sugestaoMetro = false; }
+    p.sugestaoPacote = false; p.unidadesPacote = 1;
+    if (manualPlausivel) { p.precoMedida = pmSalvo; p.precoMedidaManual = true; p.precoMetro = pmSalvo; p.precoMetroManual = true; }
+    else if (estrutural || !p.precoMedidaManual) {
+      p.precoMedidaManual = false; p.precoMetroManual = false;
+      p.precoMetro = precoMetroAutomaticoDe(p); p.precoMedida = p.precoMetro;
+    }
+    p.custoMetro = custoMetroDe(p); p.custoMedida = p.custoMetro;
+    if (estrutural) p.avisoCorrecaoMedida = 'Medida corrigida para metro: rolo de ' + formatarQtd(comp, 'm') + ' por ' + BRL(p.preco) +
+      ' = ' + BRLMedida(p.precoMedida) + '/m' + (manualPlausivel ? ' (seu preço manual foi mantido como preço/metro)' : '') + ' — confira no Editar.';
+    return foto() !== antes;
+  }
+  if (medida && medida !== 'un' && medida !== 'pct') {
+    /* kg/g/L/ml/cm/m escolhidos: só infere quantidade que falta */
+    if (!(qtd > 0)) {
+      const inferida = medida === 'm' ? comprimentoRoloDe(p) : Math.max(0, parseInt(p.unidadesPacote) || 0);
+      if (inferida > 0) p.quantidadeEmbalagem = inferida;
+      else { p.medidaPreco = ''; p.precoMedida = 0; p.precoMedidaManual = false; p.custoMedida = 0; }
+    }
+    return foto() !== antes;
+  }
+  let alvo = Math.max(0, parseInt(op.quantidadePacoteForcada) || 0);
+  if (!alvo) alvo = detectarUnidadesPacote(p.nome);
+  const unidadeNota = String(p.unidadeNota || '').trim().toUpperCase();
+  const evidencia = alvo > 1 && (!!op.quantidadePacoteForcada ||
+    ['CX', 'PCT', 'PE', 'FD', 'RL', 'PT', 'CT', 'BL', 'DP', 'CJ', 'BO', 'ET', 'PR', 'DZ'].includes(unidadeNota) ||
+    /^Importado NF-e/.test(p.descricao || '') || (parseInt(p.unidadesPacote) || 1) > 1 ||
+    precoPacote > 0 || ((medida === 'un' || medida === 'pct') && qtd > 1));
+  if (!(alvo > 1) && (parseInt(p.unidadesPacote) || 1) > 1 && precoPacote > 0) alvo = parseInt(p.unidadesPacote);
+  if (alvo > 1 && (evidencia || (parseInt(p.unidadesPacote) || 1) === alvo)) {
+    /* sem medida e estoque >0: estoque pode estar em pacotes — quem
+       decide é a sugestão do conversor, não multiplicar aqui. */
+    if (!medida && numeroFlexivel(p.estoque) > 0 && !op.quantidadePacoteForcada) return foto() !== antes;
+    const estrutural = medida !== 'un' || Math.abs(qtd - alvo) > 0.001;
+    const precoAtual = numeroFlexivel(p.preco), custoAtual = numeroFlexivel(p.custo);
+    const escalaUnidade = precoPacote > 0 && precoAtual > 0 && precoAtual < precoPacote * 0.99;
+    if (escalaUnidade) p.preco = precoPacote;
+    if (custoPacote > 0 && custoAtual > 0 && custoAtual < custoPacote * 0.99 && !p.custoManual) p.custo = custoPacote;
+    if (numeroFlexivel(p.custoNota) > 0 && custoPacote > 0 && Math.abs(numeroFlexivel(p.custoNota) - custoPacote / alvo) < 0.011) p.custoNota = custoPacote;
+    const derivado = numeroFlexivel(p.preco) > 0 ? arredondarPrecoMedida(numeroFlexivel(p.preco) / alvo, 'un') : 0;
+    const pmCandidato = escalaUnidade ? precoAtual : pmSalvo; /* preco atual e da unidade, precoPacote ao lado */
+    const derivadoDaQtdErrada = qtd > 0 && Math.abs(qtd - alvo) > 0.001 && pmSalvo > 0 &&
+      Math.abs(pmSalvo * qtd - numeroFlexivel(p.preco)) <= Math.max(0.05, numeroFlexivel(p.preco) * 0.05);
+    const manualPlausivel = pmCandidato > 0 && derivado > 0 && !derivadoDaQtdErrada &&
+      ((escalaUnidade && !(pmSalvo > 0 && Math.abs(pmSalvo - precoAtual / alvo) < 0.004)) || (!!p.precoMedidaManual && pmCandidato / derivado >= 0.5 && pmCandidato / derivado <= 2));
+    p.medidaPreco = 'un'; p.quantidadeEmbalagem = alvo; p.unidadesPacote = alvo;
+    p.vendePorMetro = false; p.sugestaoMetro = false; p.comprimentoRoloMetros = 0;
+    p.precoPacote = numeroFlexivel(p.preco); if (custoPacote > 0 || !(pmSalvo > 0) || numeroFlexivel(p.custo) >= pmSalvo) p.custoPacote = numeroFlexivel(p.custo); /* nao inventa custoPacote de custo unitario */
+    p.pacoteConvertido = true; p.sugestaoPacote = false;
+    if (manualPlausivel) { p.precoMedida = pmCandidato; p.precoMedidaManual = true; }
+    else if (estrutural || !p.precoMedidaManual || derivadoDaQtdErrada) { p.precoMedida = derivado; p.precoMedidaManual = false; }
+    p.custoMedida = alvo > 0 ? numeroFlexivel(p.custo) / alvo : 0;
+    if (estrutural) p.avisoCorrecaoMedida = 'Medida corrigida para unidade: embalagem c/' + alvo + ' por ' + BRL(p.preco) +
+      ' = ' + BRLMedida(p.precoMedida) + '/un' + (manualPlausivel ? ' (preço por unidade preservado)' : '') + ' — confira no Editar.';
+    return foto() !== antes;
+  }
+  if (medida === 'pct' && qtd > 1) {
+    p.medidaPreco = 'un'; p.unidadesPacote = Math.round(qtd);
+    p.precoPacote = numeroFlexivel(p.preco); if (custoPacote > 0 || !(pmSalvo > 0) || numeroFlexivel(p.custo) >= pmSalvo) p.custoPacote = numeroFlexivel(p.custo); /* nao inventa custoPacote de custo unitario */
+    if (!p.precoMedidaManual) p.precoMedida = arredondarPrecoMedida(numeroFlexivel(p.preco) / qtd, 'un');
+    p.custoMedida = numeroFlexivel(p.custo) / qtd;
+    p.avisoCorrecaoMedida = 'Medida corrigida: pacote c/' + formatarQtd(qtd) + ' vende por unidade — confira no Editar.';
+    return foto() !== antes;
+  }
+  if (medida && !(qtd > 0)) {
+    const inferida = Math.max(0, parseInt(p.unidadesPacote) || 0);
+    if (inferida > 1) { p.quantidadeEmbalagem = inferida; p.precoPacote = numeroFlexivel(p.preco); if (custoPacote > 0 || !(pmSalvo > 0) || numeroFlexivel(p.custo) >= pmSalvo) p.custoPacote = numeroFlexivel(p.custo); /* nao inventa custoPacote de custo unitario */ }
+    else { p.medidaPreco = ''; p.quantidadeEmbalagem = 0; p.precoMedida = 0; p.precoMedidaManual = false; p.custoMedida = 0; }
+    return foto() !== antes;
+  }
+  if (medida === 'un' && qtd <= 1) {
+    /* un c/1 = produto normal; limpa a poluição do formulário */
+    p.medidaPreco = ''; p.quantidadeEmbalagem = 0; p.precoMedida = 0; p.precoMedidaManual = false; p.custoMedida = 0;
+    if ((parseInt(p.unidadesPacote) || 1) <= 1) { p.precoPacote = 0; }
+    return foto() !== antes;
+  }
+  return foto() !== antes;
+}
+function normalizarProdutoMetro(p, opcoes) {
   if (!p) return p;
   /* v50 gate: produto já migrado por regra mais nova que este código
      não sofre migração automática velha nem rebaixa o carimbo. */
   if (migracaoMedidaPermitida(p, REGRA_MEDIDA_VERSAO)) {
-    reverterCetimUnAutomatico(p);
-    corrigirRoloMetroMedidaErrada(p); /* v54: RL em un/pct c/comprimento -> m */
+    if (reconciliarMedidaProduto(p, opcoes)) p._medidaReconciliada = true;
     corrigirMedidaPacoteErrada(p);
   }
   p.regraMedidaVersao = Math.max(parseInt(p.regraMedidaVersao) || 0, REGRA_MEDIDA_VERSAO);
@@ -540,8 +660,7 @@ const normalizarProdutoMedida = normalizarProdutoMetro;
 function aplicarSugestaoMetro(p) {
   if (!p) return false;
   if (!migracaoMedidaPermitida(p, REGRA_MEDIDA_VERSAO)) return false; /* v50 gate */
-  if (reverterCetimUnAutomatico(p)) { normalizarProdutoMetro(p); return true; }
-  if (corrigirRoloMetroMedidaErrada(p)) { normalizarProdutoMetro(p); return true; } /* v54 */
+  if (reconciliarMedidaProduto(p)) { normalizarProdutoMetro(p); return true; } /* v55 */
   if (ehProdutoMetro(p)) return false;
   if (medidaValida(p.medidaPreco) && medidaValida(p.medidaPreco) !== 'm') return false; /* medida já escolhida (un/kg/...) não vira metro */
   const det = detectarRoloMetro(p.nome, p.unidadeNota);
@@ -846,10 +965,10 @@ function novoUsuario(nome, email, senhaHash, papel) {
     produtos: [], vendas: [], vendasExcluidas: [], carrinho: [], orcamentos: [], contasPagar: [], movimentacoesEstoque: [], fechamentosCaixa: [], operadores: [{ id: 'op-marco', nome: 'Marco', cor: '#0d9488', ativo: true, criadoEm: hojeISO() }, { id: 'op-flavia', nome: 'Flávia', cor: '#db2777', ativo: true, criadoEm: hojeISO() }], nfeImportadas: [], ultimaImportacaoNfe: null
   };
 }
-function novoProduto(d) {
+function novoProduto(d, opcoes) {
   return normalizarProdutoMetro({ id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', codigoAlternativo: d.codigoAlternativo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, numeroFlexivel(d.estoqueMinimo)) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, numeroFlexivel(d.estoqueIdeal)) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, margemMetroPct: d.margemMetroPct != null ? d.margemMetroPct : null,
     custoNota: Math.max(0, numeroFlexivel(d.custoNota)), custoNotaFornecedor: d.custoNotaFornecedor || '', custoNotaData: d.custoNotaData || '', custoNotaNF: d.custoNotaNF || '',
-    custoManual: !!d.custoManual, custoOrigem: d.custoOrigem || (numeroFlexivel(d.custoNota) > 0 && !d.custoManual ? 'nota' : 'manual'), fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', marca: d.marca || '', ncm: d.ncm || '', cest: d.cest || '', cfop: d.cfop || '', unidadeNota: d.unidadeNota || '', observacaoNota: d.observacaoNota || '', descricao: d.descricao || '', fotos: d.fotos || [], vendePorMetro: !!d.vendePorMetro, sugestaoMetro: !!d.sugestaoMetro, comprimentoRoloMetros: Math.max(0, numeroFlexivel(d.comprimentoRoloMetros)), precoMetro: Math.max(0, numeroFlexivel(d.precoMetro)), precoMetroManual: d.precoMetroManual != null ? !!d.precoMetroManual : numeroFlexivel(d.precoMetro)>0, custoMetro: Math.max(0, numeroFlexivel(d.custoMetro)), medidaPreco: medidaValida(d.medidaPreco), quantidadeEmbalagem: Math.max(0, numeroFlexivel(d.quantidadeEmbalagem)), precoMedida: Math.max(0, numeroFlexivel(d.precoMedida)), precoMedidaManual: d.precoMedidaManual != null ? !!d.precoMedidaManual : undefined, custoMedida: Math.max(0, numeroFlexivel(d.custoMedida)), margemMedidaPct: d.margemMedidaPct != null ? d.margemMedidaPct : null, avisoCorrecaoMedida: d.avisoCorrecaoMedida || '', pacoteConvertido: !!d.pacoteConvertido, pacoteManual: !!d.pacoteManual, sugestaoPacote: !!d.sugestaoPacote, regraMedidaVersao: d.regraMedidaVersao || REGRA_MEDIDA_VERSAO });
+    custoManual: !!d.custoManual, custoOrigem: d.custoOrigem || (numeroFlexivel(d.custoNota) > 0 && !d.custoManual ? 'nota' : 'manual'), fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', marca: d.marca || '', ncm: d.ncm || '', cest: d.cest || '', cfop: d.cfop || '', unidadeNota: d.unidadeNota || '', observacaoNota: d.observacaoNota || '', descricao: d.descricao || '', fotos: d.fotos || [], vendePorMetro: !!d.vendePorMetro, sugestaoMetro: !!d.sugestaoMetro, comprimentoRoloMetros: Math.max(0, numeroFlexivel(d.comprimentoRoloMetros)), precoMetro: Math.max(0, numeroFlexivel(d.precoMetro)), precoMetroManual: d.precoMetroManual != null ? !!d.precoMetroManual : numeroFlexivel(d.precoMetro)>0, custoMetro: Math.max(0, numeroFlexivel(d.custoMetro)), medidaPreco: medidaValida(d.medidaPreco), quantidadeEmbalagem: Math.max(0, numeroFlexivel(d.quantidadeEmbalagem)), precoMedida: Math.max(0, numeroFlexivel(d.precoMedida)), precoMedidaManual: d.precoMedidaManual != null ? !!d.precoMedidaManual : undefined, custoMedida: Math.max(0, numeroFlexivel(d.custoMedida)), margemMedidaPct: d.margemMedidaPct != null ? d.margemMedidaPct : null, avisoCorrecaoMedida: d.avisoCorrecaoMedida || '', pacoteConvertido: !!d.pacoteConvertido, pacoteManual: !!d.pacoteManual, sugestaoPacote: !!d.sugestaoPacote, regraMedidaVersao: d.regraMedidaVersao || REGRA_MEDIDA_VERSAO }, opcoes);
 }
 
 /* ---------- autenticação ---------- */
@@ -1166,6 +1285,8 @@ function converterPacotesAutomatico(u) {
     if (p.tipo === '3d' || p.pacoteManual || p.pacoteConvertido) return;
     if (!migracaoMedidaPermitida(p, REGRA_MEDIDA_VERSAO)) return; /* v50 gate */
     if (!(p.descricao || '').startsWith('Importado NF-e')) return;
+    if (detectarRoloMetro(p.nome, p.unidadeNota)) return; /* v55: rolo e metro, nunca pacote */
+    if (medidaValida(p.medidaPreco)) return; /* v55: reconciliacao cuida */
     if ((p.unidadesPacote || 1) > 1) { p.pacoteConvertido = true; return; }
     /* v48: nota em UN/UNID/PC é unidade avulsa (nome CX.C/12 é só o
        produto) — não converter por cima da importação. PE é a unidade
@@ -1210,9 +1331,13 @@ function renderizarCatalogo() {
   // Pacotes antigos (CX.C/12 etc.) convertem sozinhos p/ unidade
   const converteuPacotes = converterPacotesAutomatico(u);
   // Categoria automática p/ produtos antigos/importados sem categoria
-  let preencheu = false;
-  u.produtos.forEach(p => { if (corrigirMedidaPacoteErrada(p)) { normalizarProdutoMetro(p); preencheu = true; } const certa = detectarCategoria(p.nome); if (!p.categoria || (p.tipo !== '3d' && p.categoria === 'Impressão 3D' && certa !== 'Impressão 3D')) { p.categoria = certa; preencheu = true; } if (aplicarSugestaoMetro(p)) preencheu = true; });
-  if (preencheu || converteuPacotes) salvarDB({ semMarcarSujo: true }); /* autocorreção de leitura: sem dirty fantasma (v48) */
+  let preencheu = false, medidaCorrigida = converteuPacotes > 0;
+  u.produtos.forEach(p => { if (corrigirMedidaPacoteErrada(p)) { normalizarProdutoMetro(p); medidaCorrigida = true; } const certa = detectarCategoria(p.nome); if (!p.categoria || (p.tipo !== '3d' && p.categoria === 'Impressão 3D' && certa !== 'Impressão 3D')) { p.categoria = certa; preencheu = true; } if (aplicarSugestaoMetro(p)) medidaCorrigida = true; if (p._medidaReconciliada) { medidaCorrigida = true; delete p._medidaReconciliada; } });
+  /* v55: correção de medida SOBE ao Drive uma vez (determinística e
+     carimbada); só categoria continua sem dirty fantasma (v48). Sem
+     isso o outro aparelho devolvia o estado errado no próximo sync. */
+  if (medidaCorrigida && !window.__nvAplicandoRemoto) salvarDB();
+  else if (preencheu || medidaCorrigida) salvarDB({ semMarcarSujo: true });
   const termo = ($('buscaTexto').value || '').toLowerCase();
   const categorias = [...new Set(u.produtos.map(p => p.categoria).filter(Boolean))].sort();
   const qtd3d = u.produtos.filter(p => p.tipo === '3d').length;
@@ -2790,7 +2915,7 @@ function zerarEstoqueImportadoNfe(el) {
 }
 function converterPacotesImportados(el) {
   const u = garantirNfe(usuarioAtual());
-  const alvos = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e') && detectarUnidadesPacote(x.nome) > 1 && (x.unidadesPacote || 1) === 1);
+  const alvos = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e') && !detectarRoloMetro(x.nome, x.unidadeNota) && detectarUnidadesPacote(x.nome) > 1 && (x.unidadesPacote || 1) === 1);
   if (!alvos.length) return;
   if (!confirm('Converter ' + alvos.length + ' produto(s) de pacote para unidade?\nEx.: caixa c/12 a R$ 39,90 vira custo R$ 3,33/un., estoque ×12 e preço por unidade.\nO estoque atual será tratado como nº de pacotes.')) return;
   alvos.forEach(x => {
@@ -3075,7 +3200,7 @@ async function importarNfe(arquivos, opcoes) {
             normalizarProdutoMetro(ex);
           }
           if (it.codigoFornecedor) ex.codigoFornecedor = it.codigoFornecedor;
-          normalizarProdutoMetro(ex); somados++; continue;
+          normalizarProdutoMetro(ex, { quantidadePacoteForcada: rolo ? 0 : un }); somados++; continue;
         }
         if (rolo) {
           ex.comprimentoRoloMetros = rolo.comprimentoMetros;
@@ -3088,11 +3213,11 @@ async function importarNfe(arquivos, opcoes) {
         /* preço atual do produto existente não muda sozinho: só muda se o preço da prévia foi editado à mão (diferente do sugerido) */
         const precoSugeridoPrevia = precoSugerido(custoUn, margemRevenda(u));
         const precoFinal = ex.preco > 0 && Math.abs(precoVenda - precoSugeridoPrevia) < 0.005 ? ex.preco : precoVenda;
-        movimentos.push({ produtoId: ex.id, qtd: qtdEntrada, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtdEntrada, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); aplicarCustoNota(); if (!convMedida) { ex.unidadesPacote = un; ex.custoPacote = it.custo; } else { ex.custoMedida = convMedida.custoMedida; } if (precoPacote && !(ex.precoPacote > 0)) ex.precoPacote = precoPacote; ex.preco = precoFinal; if (precoUnManualImport > 0) { ex.precoMedida = precoUnManualImport; ex.precoMedidaManual = true; } ex.margemPct = percentualSobreCusto(ex.preco, ex.custo) == null ? null : Math.round(percentualSobreCusto(ex.preco, ex.custo) * 10) / 10; if (rolo) ex.margemMetroPct = percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) * 10) / 10; ex.categoria = detectarCategoria(it.nome); normalizarProdutoMetro(ex); somados++; continue;
+        movimentos.push({ produtoId: ex.id, qtd: qtdEntrada, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtdEntrada, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); aplicarCustoNota(); if (!convMedida) { ex.unidadesPacote = un; ex.custoPacote = it.custo; } else { ex.custoMedida = convMedida.custoMedida; } if (precoPacote && !(ex.precoPacote > 0)) ex.precoPacote = precoPacote; ex.preco = precoFinal; if (precoUnManualImport > 0) { ex.precoMedida = precoUnManualImport; ex.precoMedidaManual = true; } ex.margemPct = percentualSobreCusto(ex.preco, ex.custo) == null ? null : Math.round(percentualSobreCusto(ex.preco, ex.custo) * 10) / 10; if (rolo) ex.margemMetroPct = percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) * 10) / 10; ex.categoria = detectarCategoria(it.nome); normalizarProdutoMetro(ex, { quantidadePacoteForcada: rolo ? 0 : un }); somados++; continue;
       }
       const precoMedidaNovo = rolo ? Math.round(precoVenda / rolo.comprimentoMetros * 100) / 100 : un > 1 ? precoVenda : 0;
       const custoMedidaNovo = rolo ? it.custo / rolo.comprimentoMetros : un > 1 ? custoUn : 0;
-      const novo = novoProduto({ custoNota: un > 1 ? it.custo : custoUn, custoNotaFornecedor: it.fornecedor || '', custoNotaData: it.emissaoNota || '', custoNotaNF: it.numeroNota || '', custoManual: false, custoOrigem: 'nota', margemPct: percentualSobreCusto(un > 1 ? precoPacote : precoVenda, un > 1 ? it.custo : custoUn) == null ? null : Math.round(percentualSobreCusto(un > 1 ? precoPacote : precoVenda, un > 1 ? it.custo : custoUn) * 10) / 10, margemMedidaPct: percentualSobreCusto(precoMedidaNovo, custoMedidaNovo) == null ? null : Math.round(percentualSobreCusto(precoMedidaNovo, custoMedidaNovo) * 10) / 10, nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: un > 1 ? it.custo : custoUn, custoPacote: it.custo, unidadesPacote: un, preco: un > 1 ? precoPacote : precoVenda, precoPacote, pacoteConvertido: un > 1, medidaPreco: rolo ? 'm' : un > 1 ? 'un' : '', quantidadeEmbalagem: rolo ? rolo.comprimentoMetros : un > 1 ? un : 0, precoMedida: precoMedidaNovo, precoMedidaManual: un > 1, custoMedida: custoMedidaNovo, vendePorMetro: !!rolo, sugestaoMetro: false, comprimentoRoloMetros: rolo ? rolo.comprimentoMetros : 0, precoMetro: rolo&&precoVenda>0?Math.round(precoVenda/rolo.comprimentoMetros*100)/100:0, precoMetroManual: false, custoMetro: rolo ? it.custo / rolo.comprimentoMetros : 0, codigoAlternativo: it.codigoAlternativo || '', marca: it.marca || '', ncm: it.ncm || '', cest: it.cest || '', cfop: it.cfop || '', unidadeNota: it.unidadeNota || '', observacaoNota: it.observacaoNota || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (rolo ? BRL(it.custo) + '/rolo de ' + formatarQtd(rolo.comprimentoMetros, 'm') + ' = ' + BRL(it.custo / rolo.comprimentoMetros) + '/m' : un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
+      const novo = novoProduto({ custoNota: un > 1 ? it.custo : custoUn, custoNotaFornecedor: it.fornecedor || '', custoNotaData: it.emissaoNota || '', custoNotaNF: it.numeroNota || '', custoManual: false, custoOrigem: 'nota', margemPct: percentualSobreCusto(un > 1 ? precoPacote : precoVenda, un > 1 ? it.custo : custoUn) == null ? null : Math.round(percentualSobreCusto(un > 1 ? precoPacote : precoVenda, un > 1 ? it.custo : custoUn) * 10) / 10, margemMedidaPct: percentualSobreCusto(precoMedidaNovo, custoMedidaNovo) == null ? null : Math.round(percentualSobreCusto(precoMedidaNovo, custoMedidaNovo) * 10) / 10, nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: un > 1 ? it.custo : custoUn, custoPacote: it.custo, unidadesPacote: un, preco: un > 1 ? precoPacote : precoVenda, precoPacote, pacoteConvertido: un > 1, medidaPreco: rolo ? 'm' : un > 1 ? 'un' : '', quantidadeEmbalagem: rolo ? rolo.comprimentoMetros : un > 1 ? un : 0, precoMedida: precoMedidaNovo, precoMedidaManual: un > 1, custoMedida: custoMedidaNovo, vendePorMetro: !!rolo, sugestaoMetro: false, comprimentoRoloMetros: rolo ? rolo.comprimentoMetros : 0, precoMetro: rolo&&precoVenda>0?Math.round(precoVenda/rolo.comprimentoMetros*100)/100:0, precoMetroManual: false, custoMetro: rolo ? it.custo / rolo.comprimentoMetros : 0, codigoAlternativo: it.codigoAlternativo || '', marca: it.marca || '', ncm: it.ncm || '', cest: it.cest || '', cfop: it.cfop || '', unidadeNota: it.unidadeNota || '', observacaoNota: it.observacaoNota || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (rolo ? BRL(it.custo) + '/rolo de ' + formatarQtd(rolo.comprimentoMetros, 'm') + ' = ' + BRL(it.custo / rolo.comprimentoMetros) + '/m' : un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' }, { quantidadePacoteForcada: rolo ? 0 : un });
       u.produtos.push(novo);
       if (!soCadastro) registrarMovimentacaoEstoque(u, novo, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e', null, 0, qtd);
       movimentos.push({ produtoId: novo.id, qtd: soCadastro ? 0 : qtd, criado: true, soCadastro }); novos++;
@@ -5218,6 +5343,7 @@ window.NVDriveContexto = function () {
     },
     aplicarRemoto: function (remoto, revision, fileId) {
       if (!remoto || !Array.isArray(remoto.produtos) || !Array.isArray(remoto.vendas)) throw new Error('Arquivo do Drive inválido.');
+      let reconciliouRemoto = false;
       window.__nvAplicandoRemoto = true;
       try {
         u.produtos = (remoto.produtos || []).map(normalizarProdutoMetro); u.vendasExcluidas = Array.isArray(remoto.vendasExcluidas) ? remoto.vendasExcluidas : []; vendasExcluidasDe(u); u.vendas = remoto.vendas.filter(v => v && !u.vendasExcluidas.some(x => x.id === v.id)); u.orcamentos = remoto.orcamentos || []; u.contasPagar = remoto.contasPagar || []; u.movimentacoesEstoque = remoto.movimentacoesEstoque || []; u.fechamentosCaixa = remoto.fechamentosCaixa || []; u.operadores = remoto.operadores || []; garantirOperadores(u); u.nfeImportadas = remoto.nfeImportadas || u.nfeImportadas || []; u.ultimaImportacaoNfe = remoto.ultimaImportacaoNfe || null;
@@ -5230,8 +5356,13 @@ window.NVDriveContexto = function () {
         localStorage.setItem(DB_KEY, JSON.stringify(db));
         /* v48: render/normalização pós-download DENTRO da flag — abrir o
            catálogo depois de baixar não marca dirty nem agenda upload. */
+        reconciliouRemoto = u.produtos.some(p => p._medidaReconciliada);
+        u.produtos.forEach(p => delete p._medidaReconciliada);
         carregarAjustesNaTela(); renderizarCatalogo();
       } finally { window.__nvAplicandoRemoto = false; }
+      /* v55: remoto veio com medida errada e foi corrigido aqui: sobe a
+         correção p/ o outro aparelho não devolver o estado errado. */
+      if (reconciliouRemoto) salvarDB();
     },
     marcarSincronizado: function (revision, fileId) {
       d.baseRevision = revision; if (fileId) d.fileId = fileId;
@@ -5751,5 +5882,9 @@ document.addEventListener('DOMContentLoaded', () => {
   iniciarAtualizacaoAutomatica();
   ligarEventos();
   normalizarProprietario();
+  /* v55: cadastrados locais reconciliados na abertura, qualquer estado */
+  let reconciliouBoot = false;
+  (db.usuarios || []).forEach(u => (u.produtos || []).forEach(p => { normalizarProdutoMetro(p); if (p._medidaReconciliada) { reconciliouBoot = true; delete p._medidaReconciliada; } }));
+  if (reconciliouBoot) { if (usuarioAtual()) salvarDB(); else { try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {} } }
   if (usuarioAtual()) mostrarTelaApp();
 });
