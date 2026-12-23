@@ -14,7 +14,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
    Drive e API de imagem (dado não confiável). Só http(s), data:image e blob;
    qualquer outro esquema (javascript:, data:text/html...) vira vazio, e o
    resultado ainda passa por esc() p/ aspas não quebrarem o atributo. */
-const APP_VERSAO = 52;
+const APP_VERSAO = 53;
 const RECURSOS_APP = ['nvfoto-leitura', 'sync-sem-perder-venda'];
 /* v51 Etapa A fotos: SÓ LEITURA de referência nvfoto:<id> (foto separada
    no IndexedDB/Drive). Escrita NÃO muda: foto nova continua data: base64
@@ -2093,6 +2093,30 @@ function extrairMarca(nome) {
   return marca;
 }
 /* ---------- importar NF-e (XML) ---------- */
+/* v53 (Análise 3 Antigravity): finalidade/status da NF-e.
+   finNFe: 1 normal, 2 complementar, 3 ajuste, 4 devolução/retorno.
+   tpNF: 0 entrada, 1 saída. cStat do protocolo (infProt): 100 autorizada,
+   101 cancelamento homologado, 155 cancelamento fora de prazo homologado,
+   110/205/301/302 uso denegado. 135 é genérico ("evento registrado e
+   vinculado") — só é cancelamento junto do tpEvento 110111, por isso o
+   parse só marca canceladaEvento nesse par. Devolução/cancelada/denegada
+   = BLOQUEADA na prévia: não soma estoque nem cria duplicata sem
+   confirmação explícita separada. Complementar/bonificação só avisa. */
+const CSTAT_NFE_BLOQUEANTES = ['101', '110', '155', '205', '301', '302'];
+function classificarFinalidadeNfe(n) {
+  n = n || {};
+  const fin = String(n.finNFe || '').trim(), cStat = String(n.cStat || '').trim();
+  const natOp = String(n.natOp || '').toUpperCase();
+  if (n.canceladaEvento || CSTAT_NFE_BLOQUEANTES.includes(cStat))
+    return { bloqueada: true, tipo: 'cancelada', aviso: '', motivo: 'nota CANCELADA/denegada na SEFAZ (cStat ' + (cStat || 'evento 110111') + ') — importar somaria estoque e criaria duplicata de uma nota que não vale' };
+  if (fin === '4')
+    return { bloqueada: true, tipo: 'devolucao', aviso: '', motivo: 'nota de DEVOLUÇÃO/retorno (finNFe 4) — importar como compra somaria o estoque de volta e criaria duplicata indevida' };
+  if (fin === '2' || /BONIFICA/.test(natOp))
+    return { bloqueada: false, tipo: 'bonificacao', motivo: '', aviso: 'nota complementar/bonificação (finNFe ' + (fin || '?') + (natOp ? ' · ' + natOp : '') + ') — confira se entra estoque sem custo/duplicata antes de importar' };
+  if (fin === '3')
+    return { bloqueada: false, tipo: 'ajuste', motivo: '', aviso: 'nota de AJUSTE (finNFe 3) — confira itens/valores antes de importar' };
+  return { bloqueada: false, tipo: 'normal', motivo: '', aviso: '' };
+}
 function parseNfe(texto) {
   const xml = new DOMParser().parseFromString(texto, 'text/xml');
   if (xml.getElementsByTagName('parsererror').length) throw new Error('XML inválido');
@@ -2124,7 +2148,18 @@ function parseNfe(texto) {
     valor: Math.round((parseFloat(tag(d, 'vDup')) || 0) * 100) / 100
   })).filter(d => d.valor > 0 && /^\d{4}-\d{2}-\d{2}$/.test(d.vencimento));
   const formasPagamento = [...xml.getElementsByTagName('detPag')].map(p => tag(p, 'tPag')).filter(Boolean);
-  return { chave: chave || ('sem-chave:' + cnpj + ':' + tag(xml,'nNF') + ':' + tag(xml,'dhEmi')), numero: tag(xml,'nNF'), emissao: tag(xml,'dhEmi'), fornecedor, total: parseFloat(tag(xml,'vNF'))||itens.reduce((a,i)=>a+i.total,0), itens, duplicatas, formasPagamento, pedido: tag(xml, 'xPed') };
+  /* v53: finalidade/status escopados (ide/infProt/evento), nunca tag solta */
+  const ide = xml.getElementsByTagName('ide')[0] || xml;
+  const infProt = xml.getElementsByTagName('infProt')[0];
+  const finNFe = tag(ide, 'finNFe'), tpNF = tag(ide, 'tpNF'), natOp = tag(ide, 'natOp');
+  const cStat = infProt ? tag(infProt, 'cStat') : '';
+  let canceladaEvento = false;
+  for (const ev of xml.getElementsByTagName('infEvento')) {
+    if (tag(ev, 'tpEvento') === '110111' && ['101', '135', '155'].includes(tag(ev, 'cStat'))) canceladaEvento = true;
+  }
+  const statusNota = classificarFinalidadeNfe({ finNFe, tpNF, natOp, cStat, canceladaEvento });
+  return { chave: chave || ('sem-chave:' + cnpj + ':' + tag(xml,'nNF') + ':' + tag(xml,'dhEmi')), numero: tag(xml,'nNF'), emissao: tag(xml,'dhEmi'), fornecedor, total: parseFloat(tag(xml,'vNF'))||itens.reduce((a,i)=>a+i.total,0), itens, duplicatas, formasPagamento, pedido: tag(xml, 'xPed'),
+    finNFe, tpNF, natOp, cStat, canceladaEvento, bloqueada: statusNota.bloqueada, tipoNota: statusNota.tipo, motivoBloqueio: statusNota.motivo, avisoNota: statusNota.aviso };
 }
 
 /* ---------- importar NF-e em PDF (DANFE) ----------
@@ -2252,9 +2287,23 @@ function custoUnitario(custoPacote, unidades) { return (parseFloat(custoPacote) 
    (PDF/manual) mantém a detecção pelo nome, editável na prévia. */
 const UNIDADES_EMBALAGEM_NFE = ['CX', 'PCT', 'PE', 'FD', 'RL', 'PT', 'CT', 'BL', 'DP', 'CJ', 'BO', 'ET', 'PR', 'DZ'];
 const UNIDADES_AVULSAS_NFE = ['UN', 'UNID', 'UNIDADE', 'PC'];
+/* v53: fornecedor sem CX.C/N no nome, mas uCom=CX/PCT e uTrib=UN com
+   qTrib/qCom inteiro (ex.: 1 CX, qTrib 24 UN) sugere 24 un./pacote na
+   prévia, editável e com aviso p/ conferir. Só sugestão: nome explícito
+   continua mandando e unidade avulsa nunca dispara. */
+function sugestaoUnidadesTribNfe(item) {
+  if (!item) return 0;
+  const uCom = String(item.unidadeNota || item.unidade || '').trim().toUpperCase();
+  const uTrib = String(item.unidadeTrib || '').trim().toUpperCase();
+  if (!['CX', 'PCT'].includes(uCom) || !['UN', 'UNID', 'UNIDADE'].includes(uTrib)) return 0;
+  const qCom = numeroFlexivel(item.qtd), qTrib = numeroFlexivel(item.qtdTrib);
+  if (!(qCom > 0) || !(qTrib > 0)) return 0;
+  const razao = qTrib / qCom, inteiro = Math.round(razao);
+  return inteiro >= 2 && inteiro <= 1000 && Math.abs(razao - inteiro) < 0.001 ? inteiro : 0;
+}
 function detectarUnidadesPacoteNfe(item, existente) {
   const nome = item && item.nome, un = detectarUnidadesPacote(nome);
-  if (un <= 1) return 1;
+  if (un <= 1) return sugestaoUnidadesTribNfe(item) || 1;
   const unNota = String((item && (item.unidadeNota || item.unidade)) || '').trim().toUpperCase();
   if (!unNota || UNIDADES_EMBALAGEM_NFE.includes(unNota)) return un;
   /* v50: exceção exige custoPacote gravado e custo da nota na escala
@@ -2792,7 +2841,8 @@ async function selecionarZipImagens(arquivo) {
     el.innerHTML = '<div class="erro">Não consegui abrir esse ZIP: ' + esc(e.message) + '. Confira se é o ZIP de imagens do fornecedor (ex.: download oficial da Reval) ou descompacte e use “Escolher pasta de imagens”.</div>';
   }
 }
-async function importarNfe(arquivos) {
+async function importarNfe(arquivos, opcoes) {
+  const incluirBloqueadas = !!(opcoes && opcoes.incluirBloqueadas); /* v53: só com confirmação explícita separada */
   const el = $('resultadoNfe'); const u = garantirNfe(usuarioAtual());
   el.innerHTML = '<div class="aviso">Lendo nota(s)…</div>'; // limpa mensagens antigas
   const lidas = [], erros = [];
@@ -2819,18 +2869,32 @@ async function importarNfe(arquivos) {
     if (vistas.has(n.chave) || (reg && reg.modo !== 'cadastro')) duplicadas.push(n);
     else { vistas.add(n.chave); n.jaCadastradaSemEstoque = !!(reg && reg.modo === 'cadastro'); notas.push(n); }
   }
-  const itens = notas.flatMap(n => n.itens.map(it => ({ ...it, chaveNota: n.chave, numeroNota: n.numero, emissaoNota: n.emissao })));
+  /* v53: devolução/cancelada/denegada ficam FORA da prévia e da
+     importação por padrão; no lote as demais importam normalmente. */
+  const bloqueadas = notas.filter(n => n.bloqueada);
+  const notasImportaveis = incluirBloqueadas ? notas : notas.filter(n => !n.bloqueada);
+  const avisoBloqueadas = bloqueadas.length
+    ? bloqueadas.map(n => `<div class="erro">⛔ NF-e ${esc(n.numero)} (${esc(n.fornecedor)}): ${esc(n.motivoBloqueio || 'nota bloqueada')}. ${incluirBloqueadas ? '<strong>Incluída porque você confirmou explicitamente abaixo — confira estoque e duplicatas antes de importar.</strong>' : 'Ela <strong>não</strong> entra nesta importação (sem somar estoque, sem duplicata).'}</div>`).join('') +
+      (incluirBloqueadas ? '' : `<p><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="nfeConfirmarBloqueadas" style="width:auto;margin-top:3px"> <span><strong>Importar mesmo assim</strong> a(s) nota(s) bloqueada(s) acima — sei que é devolução/cancelada e quero somar estoque/criar duplicata dela(s).</span></label></p>`)
+    : '';
+  const avisoFinalidade = notasImportaveis.filter(n => n.avisoNota)
+    .map(n => `<div class="aviso">⚠️ NF-e ${esc(n.numero)}: ${esc(n.avisoNota)}.</div>`).join('');
+  const ligarConfirmacaoBloqueadas = () => {
+    const cx = $('nfeConfirmarBloqueadas');
+    if (cx) cx.onchange = () => { if (cx.checked) importarNfe(arquivos, { incluirBloqueadas: true }); };
+  };
+  const itens = notasImportaveis.flatMap(n => n.itens.map(it => ({ ...it, chaveNota: n.chave, numeroNota: n.numero, emissaoNota: n.emissao })));
   const avisoDup = duplicadas.length
     ? `<div class="aviso">⚠️ ${duplicadas.length === 1 ? 'Esta nota já foi importada' : duplicadas.length + ' notas já importadas'} (NF-e ${esc([...new Set(duplicadas.map(n=>n.numero))].join(', '))}) — bloqueado para não somar o estoque de novo. Se o estoque ficou multiplicado em teste, use "Zerar estoque" abaixo e importe uma única vez.</div>` : '';
   if (!itens.length) {
-    el.innerHTML = avisoDup + (erros.length ? `<div class="erro">${esc(erros.join(' '))}</div>` : '') + botoesNfeHTML(u);
-    ligarBotoesNfe(el); return;
+    el.innerHTML = avisoDup + avisoBloqueadas + (erros.length ? `<div class="erro">${esc(erros.join(' '))}</div>` : '') + botoesNfeHTML(u);
+    ligarBotoesNfe(el); ligarConfirmacaoBloqueadas(); return;
   }
-  el.innerHTML = avisoDup +
-    notas.map(n => `<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}${n.viaPdf ? ' · <strong>lida do PDF (DANFE): confira item a item — PDF não traz código de barras; o XML importa exato</strong>' : ''}</div>`).join('') +
+  el.innerHTML = avisoDup + avisoBloqueadas + avisoFinalidade +
+    notasImportaveis.map(n => `<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}${n.viaPdf ? ' · <strong>lida do PDF (DANFE): confira item a item — PDF não traz código de barras; o XML importa exato</strong>' : ''}</div>`).join('') +
     (() => {
       const hojeRef = hojeISO();
-      const classesDup = notas.map(n => classificarDuplicatasNfe(u, n, hojeRef));
+      const classesDup = notasImportaveis.map(n => classificarDuplicatasNfe(u, n, hojeRef));
       const futuras = classesDup.flatMap(c => c.novas);
       const jaExistentes = classesDup.flatMap(c => c.jaExistentes);
       const vencidas = classesDup.flatMap(c => c.vencidas);
@@ -2856,9 +2920,9 @@ async function importarNfe(arquivos) {
       const conflitos = [...nomesPorEan.entries()].filter(([, nomes]) => nomes.size > 1);
       return (semGtin.length ? `<div class="aviso">⚠️ ${semGtin.length} produto(s) sem código de barras na nota (SEM GTIN): ${semGtin.map(it => esc(it.nome)).join(' · ')} — cadastrado(s) sem código de barras, sem duplicar (reconhecido pelo código do fornecedor/nome).</div>` : '') +
       (conflitos.length ? `<div class="aviso">⚠️ Mesmo código de barras com nomes diferentes (vira um produto só, com o nome da nota mais nova — confira): ${conflitos.map(([ean, nomes]) => ean + ': ' + [...nomes.values()].map(esc).join(' / ')).join(' · ')}</div>` : '') +
-      `<div class="ok">📦 Lote: ${notas.length} nota(s) em ordem da mais antiga para a mais nova (o custo final é o da nota mais nova) · ${novosPrev} produto(s) novo(s) · ${atualizadosPrev} produto(s) atualizado(s) · ${futuras.length} duplicata(s) futura(s) nova(s) entrarão como contas a confirmar · ${jaExistentes.length} duplicata(s) já existente(s), não serão duplicadas · ${vencidas.length} duplicata(s) já vencida(s) desconsiderada(s) (consideradas já pagas, não criam conta).</div>` +
-      notas.filter(n => n.jaCadastradaSemEstoque).map(n => `<div class="aviso">ℹ️ NF-e ${esc(n.numero)} já foi importada antes <strong>só para cadastrar produtos (sem somar estoque)</strong>. Importar agora sem marcar &quot;só cadastrar&quot; soma o estoque dela uma vez; marcando, só atualiza o custo de novo.</div>`).join('') +
-      notas.map(n => {
+      `<div class="ok">📦 Lote: ${notasImportaveis.length} nota(s) em ordem da mais antiga para a mais nova (o custo final é o da nota mais nova) · ${novosPrev} produto(s) novo(s) · ${atualizadosPrev} produto(s) atualizado(s) · ${futuras.length} duplicata(s) futura(s) nova(s) entrarão como contas a confirmar · ${jaExistentes.length} duplicata(s) já existente(s), não serão duplicadas · ${vencidas.length} duplicata(s) já vencida(s) desconsiderada(s) (consideradas já pagas, não criam conta).</div>` +
+      notasImportaveis.filter(n => n.jaCadastradaSemEstoque).map(n => `<div class="aviso">ℹ️ NF-e ${esc(n.numero)} já foi importada antes <strong>só para cadastrar produtos (sem somar estoque)</strong>. Importar agora sem marcar &quot;só cadastrar&quot; soma o estoque dela uma vez; marcando, só atualiza o custo de novo.</div>`).join('') +
+      notasImportaveis.map(n => {
         const classe = classificarDuplicatasNfe(u, n, hojeRef);
         const fut = classe.novas, ja = classe.jaExistentes, venc = classe.vencidas;
         if (!fut.length && !ja.length && !venc.length) return `<div class="ok">NF-e ${esc(n.numero)} sem duplicata${n.viaPdf ? ' lida do PDF (duplicata só é lida do XML)' : ' (à vista)'} — nenhuma conta a pagar será criada.</div>`;
@@ -2875,9 +2939,9 @@ async function importarNfe(arquivos) {
      <p class="sub">Pacote detectado pelo nome (CX.C/12, POTE-24, C/48UN…): estoque entra em <strong>unidades</strong>, custo e preço por unidade, com preço do pacote ao lado. Se a detecção errar, corrija <strong>Un./pacote</strong> (1 = vende o pacote inteiro).</p>
      ${itens.some(it => detectarRoloMetro(it.nome, it.unidadeNota)) ? '<div class="aviso">🧻 Rolo por metro detectado (dimensão no nome + unidade RL/ROLO): o app guarda comprimento e custo por metro, mas <strong>não inventa preço por metro</strong> — defina em Catálogo &gt; Editar. Importando com estoque, entra em metros; só cadastro entra com estoque 0.</div>' : ''}
      <table><tr><th>Produto</th><th>Categoria</th><th>Código</th><th>Qtd pacotes</th><th>Un./pacote</th><th>Custo pacote</th><th>Custo un.</th><th>Preço venda un. (editável)</th><th>Preço pacote</th><th></th></tr>
-     ${itens.map((it,i)=>{const rolo=detectarRoloMetro(it.nome,it.unidadeNota);const exPrev=encontrarProdutoImportacao(u,it);const un=rolo?1:detectarUnidadesPacoteNfe(it,exPrev);const convPrev=(!rolo&&exPrev)?conversaoMedidaNfe(exPrev,it):null;return `<tr><td>${esc(it.nome)}${rolo?`<div class="meta">🧻 rolo ${formatarQtd(rolo.comprimentoMetros,'m')} · custo ${BRL(it.custo/rolo.comprimentoMetros)}/m · preço/metro a definir</div>`:''}${!rolo&&un>1?`<div class="meta">📦 embalagem/caixa c/${un}: preço principal por unidade, embalagem ao lado</div>`:''}${convPrev?`<div class="meta">⚖️ conversão: ${formatarQtd(it.qtd)} embalagem(ns) × ${formatarQtd(convPrev.fator, simboloMedida(convPrev.medida))} = entra ${formatarQtd(convPrev.qtdEntrada, simboloMedida(convPrev.medida))} no estoque · custo ${BRLMedida(convPrev.custoMedida)}/${simboloMedida(convPrev.medida)}</div>`:''}</td><td>${esc(detectarCategoria(it.nome))}</td><td>${esc(it.codigo || 'SEM GTIN')}${it.codigoAlternativo ? '<div class="meta">pacote: ' + esc(it.codigoAlternativo) + '</div>' : ''}</td><td>${it.qtd}${rolo?' rolo(s)':''}</td><td>${rolo?formatarQtd(rolo.comprimentoMetros,'m'):`<input type="number" min="1" step="1" id="unidadesNfe-${i}" value="${un}" style="width:70px">`}</td><td>${BRL(it.custo)}${rolo?' / rolo':''}</td><td id="custoUnNfe-${i}">${rolo?BRL(it.custo/rolo.comprimentoMetros)+'/m':BRL(custoUnitario(it.custo,un))}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" value="${precoSugerido(rolo?it.custo:custoUnitario(it.custo,un), margemRevenda(u)).toFixed(2)}" style="width:110px">${rolo?'<div class="meta">preço do rolo</div>':''}</td><td id="precoPacoteNfe-${i}">${un>1?BRL(precoSugerido(it.custo, margemRevenda(u))):'—'}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`}).join('')}</table>` +
+     ${itens.map((it,i)=>{const rolo=detectarRoloMetro(it.nome,it.unidadeNota);const exPrev=encontrarProdutoImportacao(u,it);const un=rolo?1:detectarUnidadesPacoteNfe(it,exPrev);const convPrev=(!rolo&&exPrev)?conversaoMedidaNfe(exPrev,it):null;return `<tr><td>${esc(it.nome)}${rolo?`<div class="meta">🧻 rolo ${formatarQtd(rolo.comprimentoMetros,'m')} · custo ${BRL(it.custo/rolo.comprimentoMetros)}/m · preço/metro a definir</div>`:''}${!rolo&&un>1?`<div class="meta">📦 embalagem/caixa c/${un}: preço principal por unidade, embalagem ao lado</div>`:''}${!rolo&&sugestaoUnidadesTribNfe(it)===un&&un>1?`<div class="meta">⚠️ unidades sugeridas pela nota (qTrib ${formatarQtd(it.qtdTrib)} ${esc(it.unidadeTrib||'UN')} ÷ qCom ${formatarQtd(it.qtd)} ${esc(it.unidadeNota||'')}) — confira e corrija Un./pacote se estiver errado</div>`:''}${convPrev?`<div class="meta">⚖️ conversão: ${formatarQtd(it.qtd)} embalagem(ns) × ${formatarQtd(convPrev.fator, simboloMedida(convPrev.medida))} = entra ${formatarQtd(convPrev.qtdEntrada, simboloMedida(convPrev.medida))} no estoque · custo ${BRLMedida(convPrev.custoMedida)}/${simboloMedida(convPrev.medida)}</div>`:''}</td><td>${esc(detectarCategoria(it.nome))}</td><td>${esc(it.codigo || 'SEM GTIN')}${it.codigoAlternativo ? '<div class="meta">pacote: ' + esc(it.codigoAlternativo) + '</div>' : ''}</td><td>${it.qtd}${rolo?' rolo(s)':''}</td><td>${rolo?formatarQtd(rolo.comprimentoMetros,'m'):`<input type="number" min="1" step="1" id="unidadesNfe-${i}" value="${un}" style="width:70px">`}</td><td>${BRL(it.custo)}${rolo?' / rolo':''}</td><td id="custoUnNfe-${i}">${rolo?BRL(it.custo/rolo.comprimentoMetros)+'/m':BRL(custoUnitario(it.custo,un))}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" value="${precoSugerido(rolo?it.custo:custoUnitario(it.custo,un), margemRevenda(u)).toFixed(2)}" style="width:110px">${rolo?'<div class="meta">preço do rolo</div>':''}</td><td id="precoPacoteNfe-${i}">${un>1?BRL(precoSugerido(it.custo, margemRevenda(u))):'—'}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`}).join('')}</table>` +
     botoesNfeHTML(u);
-  ligarBotoesNfe(el);
+  ligarBotoesNfe(el); ligarConfirmacaoBloqueadas();
   const br = $('btnRecalcularPrecosNfe');
   const unidadesItem = i => Math.max(1, parseInt(($('unidadesNfe-' + i) || {}).value) || detectarUnidadesPacoteNfe(itens[i], encontrarProdutoImportacao(u, itens[i])));
   const recalcularItem = (it, i, pct) => { const rolo = detectarRoloMetro(it.nome, it.unidadeNota); const un = rolo ? 1 : unidadesItem(i); const c = $('precoNfe-' + i); if (c) c.value = precoSugerido(rolo ? it.custo : custoUnitario(it.custo, un), pct).toFixed(2);
@@ -2891,7 +2955,7 @@ async function importarNfe(arquivos) {
     // Reconfere a trava no clique (outra aba/aparelho pode ter importado).
     // Nota importada só p/ cadastro pode entrar de novo p/ somar estoque.
     const regAgora = new Map(u.nfeImportadas.map(n => [n.chave, n]));
-    const notasValidas = notas.filter(n => { const reg = regAgora.get(n.chave); return !reg || reg.modo === 'cadastro'; });
+    const notasValidas = notasImportaveis.filter(n => { const reg = regAgora.get(n.chave); return !reg || reg.modo === 'cadastro'; });
     if (!notasValidas.length) {
       $('msgImportacaoNfe').innerHTML = '<div class="aviso">⚠️ Esta nota já foi importada — nada foi somado de novo.</div>';
       ev.target.textContent = 'Já importada'; return;
@@ -5021,7 +5085,7 @@ async function exportarBackup() {
 }
 function importarBackup(arquivo) {
   const leitor = new FileReader();
-  leitor.onload = () => {
+  leitor.onload = async () => {
     try {
       const dados = JSON.parse(leitor.result);
       if (!dados.produtos || !dados.vendas) throw new Error('formato inválido');
@@ -5029,6 +5093,14 @@ function importarBackup(arquivo) {
       const u = aplicarDadosBackup(dados);
       const msg = 'Backup restaurado: ' + u.produtos.length + ' produto(s) e ' + u.vendas.length + ' venda(s).';
       mostrarMsg($('msgBackup'), msg, 'ok'); mostrarMsg($('msgServidor'), msg, 'ok');
+      /* v53: igual à restauração do Drive — backup manual confirmado força
+         o envio, senão o próximo sync pode sobrescrever o restaurado. */
+      const d = garantirDrive(u);
+      if (window.NVDrive && NVDrive.configurado() && (d.conectadoAntes || d.fileId)) {
+        await Promise.resolve(); /* deixa a msg de restaurado aparecer antes do status de sync */
+        mostrarMsg($('msgBackup'), msg + ' Sincronizando com o Drive…', 'ok');
+        await acaoDrive({ interativo: true, forcarEnvio: true });
+      }
     } catch (e) { mostrarMsg($('msgBackup'), 'Arquivo de backup inválido.', 'erro'); mostrarMsg($('msgServidor'), 'Arquivo de backup inválido.', 'erro'); }
   };
   leitor.readAsText(arquivo);
