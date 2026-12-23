@@ -151,6 +151,8 @@
             <option value="pacote">Pacote/caixa</option>
             <option value="metro">Metro (rolo)</option>
             <option value="rolo">Rolo inteiro</option>
+            <option value="medida">Por medida</option>
+            <option value="embalagem">Embalagem inteira</option>
           </select>
           <input id="carrinhoQtd" type="number" min="0.1" step="0.1" value="1" style="width:90px" title="Quantidade (metro aceita fração, ex.: 0,5)">
           <button class="btn" id="btnAdicionarCarrinho">Adicionar ao carrinho</button>
@@ -203,6 +205,8 @@
             <option value="unidade">Unidade</option>
             <option value="metro">Metro (rolo)</option>
             <option value="rolo">Rolo inteiro</option>
+            <option value="medida">Por medida</option>
+            <option value="embalagem">Embalagem inteira</option>
           </select>
           <input id="orcQtd" type="number" min="0.1" step="0.1" value="1" style="width:90px" title="Quantidade (metro aceita fração, ex.: 0,5)">
           <input id="orcPreco" type="number" min="0" step="0.01" placeholder="Preço unit. (R$)" style="width:140px" title="Preço unitário (editável)">
@@ -328,21 +332,33 @@
           <input id="pEstoqueIdeal" type="number" min="0" step="0.1" value="0"></div>
         </div>
         <div class="card" style="margin:12px 0">
-          <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="pVendePorMetro" style="width:auto"> <strong>Vende por metro (rolo: contact, plástico adesivo…)</strong></label>
-          <p class="sub" id="pMetroAviso">Marque para vender cortado por metro (0,5 m, 1,25 m…). O preço acima continua sendo o do rolo inteiro; o estoque passa a ser contado em metros.</p>
+          <strong>Vende/mostra preço por medida</strong>
+          <p class="sub" id="pMetroAviso">Escolha a medida do preço principal no catálogo e informe quanto vem na embalagem. Ex.: rolo de 10 m a R$ 112,35 = R$ 11,24/m; pacote de 500 g a R$ 20,00 = R$ 0,04/g (R$ 40,00/kg); caixa c/12 a R$ 30,00 = R$ 2,50/un.</p>
+          <input type="checkbox" id="pVendePorMetro" style="display:none">
           <div class="grid2">
-            <div><label for="pComprimentoRolo">Comprimento do rolo (metros)</label>
-            <input id="pComprimentoRolo" type="number" min="0" step="0.1" placeholder="Ex.: 10 ou 25"></div>
-            <div><label for="pPrecoMetro">Preço de venda por metro (R$/m)</label>
-            <input id="pPrecoMetro" type="number" min="0" step="0.01" placeholder="Automático: rolo ÷ metros"></div>
+            <div><label for="pMedidaPreco">Vende/mostra preço por</label>
+            <select id="pMedidaPreco">
+              <option value="un">Unidade (un)</option>
+              <option value="m">Metro (m)</option>
+              <option value="cm">Centímetro (cm)</option>
+              <option value="kg">Quilo (kg)</option>
+              <option value="g">Grama (g)</option>
+              <option value="L">Litro (L)</option>
+              <option value="ml">Mililitro (ml)</option>
+              <option value="pct">Pacote/caixa (pct)</option>
+            </select></div>
+            <div><label for="pComprimentoRolo" id="labelPComprimentoRolo">Quantidade na embalagem</label>
+            <input id="pComprimentoRolo" type="number" min="0" step="any" value="1" placeholder="Ex.: 10 m, 500 g, 1 L, 12 un"></div>
           </div>
           <div class="grid2">
-            <div><label for="pPercentualMetro">% sobre o custo/metro</label>
-            <input id="pPercentualMetro" type="text" inputmode="decimal" placeholder="Ex.: 100 = dobro do custo/metro"></div>
-            <div><p class="sub" id="pMargemMetroTexto" style="margin-top:22px">Margem do metro sobre o preço/metro: —</p></div>
+            <div><label for="pPrecoMetro" id="labelPPrecoMetro">Preço de venda por unidade (R$/un)</label>
+            <input id="pPrecoMetro" type="number" min="0" step="any" placeholder="Automático: embalagem ÷ quantidade"></div>
+            <div><label for="pPercentualMetro" id="labelPPercentualMetro">% sobre o custo/un</label>
+            <input id="pPercentualMetro" type="text" inputmode="decimal" placeholder="Ex.: 100 = dobro do custo por medida"></div>
           </div>
-          <p class="sub" id="pPrecoMetroInfo">Preço/metro automático: preço do rolo ÷ comprimento.</p><button type="button" class="btn sec peq" id="btnRecalcularPrecoMetro" style="display:none">↩ Recalcular do rolo</button>
-          <p class="sub" id="pCustoMetroTexto">Custo por metro: — (vem do custo do rolo ÷ comprimento)</p>
+          <p class="sub" id="pMargemMetroTexto">Margem sobre o preço por medida: —</p>
+          <p class="sub" id="pPrecoMetroInfo">Preço por medida automático: preço da embalagem ÷ quantidade na embalagem.</p><button type="button" class="btn sec peq" id="btnRecalcularPrecoMetro" style="display:none">↩ Recalcular da embalagem</button>
+          <p class="sub" id="pCustoMetroTexto">Custo por medida: — (vem do custo da embalagem ÷ quantidade)</p>
         </div>
         <div class="grid2">
           <div><label for="pUnidadesPacote">Unidades por pacote</label>

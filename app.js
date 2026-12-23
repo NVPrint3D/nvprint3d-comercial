@@ -69,6 +69,91 @@ function custoMetroDe(p) {
 }
 function precoMetroAutomaticoDe(p) { const c=comprimentoRoloDe(p); return c>0&&numeroFlexivel(p&&p.preco)>0?Math.round(numeroFlexivel(p.preco)/c*100)/100:0; }
 function precoMetroDe(p) { if(!p)return 0; const salvo=Math.max(0,numeroFlexivel(p.precoMetro)); if(p.precoMetroManual&&salvo>0)return salvo; const auto=precoMetroAutomaticoDe(p); return auto>0?auto:salvo; }
+/* ---------- preço por medida (v40): unidade, metro, cm, kg, g, L, ml, pct ----------
+   Generaliza o rolo/metro: preco/custo continuam sendo da EMBALAGEM inteira;
+   precoMedida = preco da embalagem ÷ quantidadeEmbalagem (na medida escolhida),
+   editável como manual (prevalece). Estoque é contado NA medida escolhida.
+   Campos antigos do metro (vendePorMetro/comprimentoRoloMetros/precoMetro/...)
+   são espelhados quando a medida é m, para aparelho ainda em v39 não quebrar. */
+const MEDIDAS_PRECO = {
+  un: { simbolo: 'un', nome: 'unidade', fracionada: false },
+  m: { simbolo: 'm', nome: 'metro', fracionada: true },
+  cm: { simbolo: 'cm', nome: 'centímetro', fracionada: true },
+  kg: { simbolo: 'kg', nome: 'quilo', fracionada: true },
+  g: { simbolo: 'g', nome: 'grama', fracionada: true },
+  L: { simbolo: 'L', nome: 'litro', fracionada: true },
+  ml: { simbolo: 'ml', nome: 'mililitro', fracionada: true },
+  pct: { simbolo: 'pct', nome: 'pacote/caixa', fracionada: false }
+};
+const CONVERSAO_MEDIDA = { g: ['kg', 1000], kg: ['g', 0.001], ml: ['L', 1000], L: ['ml', 0.001], cm: ['m', 100], m: ['cm', 0.01] };
+function medidaValida(m) { return MEDIDAS_PRECO[m] ? m : ''; }
+function medidaPrecoDe(p) {
+  if (!p) return '';
+  const m = medidaValida(p.medidaPreco);
+  if (m) return m;
+  if ((p.vendePorMetro || p.sugestaoMetro) && comprimentoRoloDe(p) > 0) return 'm';
+  return '';
+}
+function quantidadeEmbalagemDe(p) {
+  if (!p) return 0;
+  if (medidaPrecoDe(p) === 'm' && comprimentoRoloDe(p) > 0) return comprimentoRoloDe(p);
+  return Math.max(0, numeroFlexivel(p.quantidadeEmbalagem));
+}
+/* Ativa p/ vender/estoque na medida. Sugestão de rolo (estoque ainda em rolos)
+   só exibe o preço/metro, não vende cortado. Unidade c/ 1 = produto normal. */
+function ehProdutoMedida(p) {
+  const m = medidaPrecoDe(p);
+  if (!m || !(quantidadeEmbalagemDe(p) > 0)) return false;
+  if (p.sugestaoMetro && !p.vendePorMetro) return false;
+  if (m === 'un' && quantidadeEmbalagemDe(p) <= 1) return false;
+  return true;
+}
+function ehMedidaExibicao(p) { return ehProdutoMedida(p) || ehRoloMetro(p); }
+function medidaFracionada(m) { return !!(MEDIDAS_PRECO[m] && MEDIDAS_PRECO[m].fracionada); }
+function ehMedidaFracionada(p) { return ehProdutoMedida(p) && medidaFracionada(medidaPrecoDe(p)); }
+function simboloMedida(m) { return MEDIDAS_PRECO[m] ? MEDIDAS_PRECO[m].simbolo : 'un'; }
+function nomeMedida(m) { return MEDIDAS_PRECO[m] ? MEDIDAS_PRECO[m].nome : 'unidade'; }
+function simboloEstoque(p) { return ehProdutoMedida(p) ? simboloMedida(medidaPrecoDe(p)) : 'un.'; }
+function arredondarPrecoMedida(v, m) {
+  const casas = (m === 'g' || m === 'ml' || m === 'cm') ? 10000 : 100;
+  return Math.round(numeroFlexivel(v) * casas) / casas;
+}
+function BRLMedida(v) {
+  const n = numeroFlexivel(v);
+  const casas = Math.abs(n) > 0 && Math.abs(n) < 1 ? 4 : 2;
+  return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: casas });
+}
+function precoMedidaAutomaticoDe(p) {
+  const q = quantidadeEmbalagemDe(p), m = medidaPrecoDe(p);
+  return q > 0 && numeroFlexivel(p && p.preco) > 0 ? arredondarPrecoMedida(numeroFlexivel(p.preco) / q, m) : 0;
+}
+function precoMedidaDe(p) {
+  if (!p) return 0;
+  if (medidaPrecoDe(p) === 'm') return precoMetroDe(p);
+  const salvo = Math.max(0, numeroFlexivel(p.precoMedida));
+  if (p.precoMedidaManual && salvo > 0) return salvo;
+  const auto = precoMedidaAutomaticoDe(p);
+  return auto > 0 ? auto : salvo;
+}
+function custoMedidaDe(p) {
+  if (!p) return 0;
+  if (medidaPrecoDe(p) === 'm') return custoMetroDe(p);
+  const q = quantidadeEmbalagemDe(p);
+  if (q > 0 && numeroFlexivel(p.custo) > 0) return numeroFlexivel(p.custo) / q;
+  return Math.max(0, numeroFlexivel(p.custoMedida));
+}
+function nomeEmbalagemDe(p) { return medidaPrecoDe(p) === 'm' ? 'rolo' : 'embalagem'; }
+function textoConversaoMedida(p) {
+  const m = medidaPrecoDe(p), conv = CONVERSAO_MEDIDA[m], preco = precoMedidaDe(p);
+  if (!conv || !(preco > 0)) return '';
+  return '= ' + BRLMedida(arredondarPrecoMedida(preco * conv[1], conv[0])) + '/' + simboloMedida(conv[0]);
+}
+function precoPrincipalTexto(p) {
+  return ehMedidaExibicao(p) && precoMedidaDe(p) > 0
+    ? BRLMedida(precoMedidaDe(p)) + '/' + simboloMedida(medidaPrecoDe(p))
+    : BRL(p ? p.preco : 0);
+}
+
 /* ---------- % sobre o custo (markup) x margem sobre o preço ----------
    % sobre o custo = ((preço/custo)-1)x100: quanto foi jogado em cima do custo.
    Margem sobre o preço = ((preço-custo)/preço)x100: quanto sobra de cada venda.
@@ -103,11 +188,53 @@ function normalizarProdutoMetro(p) {
   p.sugestaoMetro = !!p.sugestaoMetro;
   p.comprimentoRoloMetros = comprimentoRoloDe(p);
   if (p.precoMetroManual == null) p.precoMetroManual = numeroFlexivel(p.precoMetro) > 0 && Math.abs(numeroFlexivel(p.precoMetro)-precoMetroAutomaticoDe(p))>0.004;
-  p.precoMetro = precoMetroDe(p);
-  p.custoMetro = custoMetroDe(p);
-  if (ehProdutoMetro(p)) p.estoque = arredondarQtd(Math.max(0, numeroFlexivel(p.estoque)));
+  /* migração v39 -> v40: rolo/metro vira medida m, sem perder manual */
+  let medida = medidaValida(p.medidaPreco);
+  if (!medida && (p.vendePorMetro || p.sugestaoMetro) && p.comprimentoRoloMetros > 0) {
+    medida = 'm';
+    p.quantidadeEmbalagem = p.comprimentoRoloMetros;
+    p.precoMedida = precoMetroDe(p);
+    p.precoMedidaManual = !!p.precoMetroManual;
+    p.custoMedida = custoMetroDe(p);
+    if (p.margemMedidaPct == null) p.margemMedidaPct = p.margemMetroPct != null ? p.margemMetroPct : null;
+  }
+  p.medidaPreco = medida;
+  p.quantidadeEmbalagem = quantidadeEmbalagemDe(p);
+  if (p.precoMedidaManual == null) p.precoMedidaManual = numeroFlexivel(p.precoMedida) > 0 && Math.abs(numeroFlexivel(p.precoMedida)-precoMedidaAutomaticoDe(p))>0.00004;
+  p.precoMedidaManual = !!p.precoMedidaManual;
+  if (medida === 'm') {
+    /* espelho legado p/ aparelho em v39 */
+    if (!p.sugestaoMetro) p.vendePorMetro = true;
+    p.comprimentoRoloMetros = p.quantidadeEmbalagem;
+    if (numeroFlexivel(p.precoMedida) > 0 && p.precoMedidaManual) { p.precoMetro = numeroFlexivel(p.precoMedida); p.precoMetroManual = true; }
+    else if (p.precoMetroManual && numeroFlexivel(p.precoMetro) > 0) { p.precoMedida = numeroFlexivel(p.precoMetro); p.precoMedidaManual = true; }
+    p.precoMetro = precoMetroDe(p);
+    p.precoMedida = p.precoMetro;
+    p.precoMetroManual = !!p.precoMedidaManual;
+    p.custoMetro = custoMetroDe(p);
+    p.custoMedida = p.custoMetro;
+    const pctM = percentualSobreCusto(p.precoMedida, p.custoMedida);
+    p.margemMedidaPct = pctM == null ? (p.margemMedidaPct != null ? p.margemMedidaPct : null) : Math.round(pctM * 10) / 10;
+    p.margemMetroPct = p.margemMedidaPct;
+  } else if (medida) {
+    p.vendePorMetro = false; p.sugestaoMetro = false;
+    p.comprimentoRoloMetros = 0; p.precoMetro = 0; p.precoMetroManual = false; p.custoMetro = 0;
+    p.precoMedida = precoMedidaDe(p);
+    p.custoMedida = custoMedidaDe(p);
+    const pct = percentualSobreCusto(p.precoMedida, p.custoMedida);
+    p.margemMedidaPct = pct == null ? (p.margemMedidaPct != null ? p.margemMedidaPct : null) : Math.round(pct * 10) / 10;
+  } else {
+    p.quantidadeEmbalagem = Math.max(0, numeroFlexivel(p.quantidadeEmbalagem));
+    p.precoMedida = Math.max(0, numeroFlexivel(p.precoMedida));
+    p.custoMedida = Math.max(0, numeroFlexivel(p.custoMedida));
+    if (p.margemMedidaPct === undefined) p.margemMedidaPct = null;
+    p.precoMetro = precoMetroDe(p);
+    p.custoMetro = custoMetroDe(p);
+  }
+  if (ehProdutoMedida(p)) p.estoque = arredondarQtd(Math.max(0, numeroFlexivel(p.estoque)));
   return p;
 }
+const normalizarProdutoMedida = normalizarProdutoMetro;
 /* Migração segura dos já importados: só marca a sugestão e preenche
    comprimento/custo por metro. NÃO mexe em preço de venda nem estoque. */
 function aplicarSugestaoMetro(p) {
@@ -123,11 +250,11 @@ function aplicarSugestaoMetro(p) {
   if (!p.precoMetroManual) { const pm=precoMetroDe(p); if (Math.abs(numeroFlexivel(p.precoMetro)-pm)>0.004){p.precoMetro=pm;mudou=true;} }
   const cm = custoMetroDe(p);
   if (Math.abs(numeroFlexivel(p.custoMetro) - cm) > 0.000001) { p.custoMetro = cm; mudou = true; }
+  normalizarProdutoMetro(p);
   return mudou;
 }
 function estoqueTextoProduto(p) {
-  if (ehProdutoMetro(p)) return formatarQtd(p.estoque || 0, 'm');
-  return formatarQtd(p.estoque || 0, 'un.');
+  return formatarQtd(p.estoque || 0, simboloEstoque(p));
 }
 const AJUDAS = {
   inicio: ['Início — central de pendências', 'Mostra o que precisa de atenção hoje: vendas, contas, fiado, reposição e orçamentos. Toque num card para ir direto à aba certa.'],
@@ -155,6 +282,10 @@ const AJUDAS = {
   etiquetaProduto: ['Etiqueta', 'Imprime etiquetas de preço deste produto. Em rolo por metro, sai o preço do rolo e o preço por metro.'],
   excluirProduto: ['Excluir produto', 'Apaga este produto do catálogo, com confirmação. Vendas antigas continuam no relatório.'],
   removerFotoInternet: ['Remover foto da internet', 'Apaga só a foto automática vinda da internet. Foto tirada por vocês nunca é apagada.'],
+  medidaPreco: ['Vende/mostra preço por', 'Escolha a medida do preço principal no catálogo: unidade, metro, centímetro, quilo, grama, litro, mililitro ou pacote/caixa. Informe quanto vem na embalagem nessa medida e o app divide o preço da embalagem: contact R$ 112,35 o rolo de 10 m = R$ 11,24/m; pacote de 500 g a R$ 20,00 = R$ 0,04/g (o mesmo que R$ 40,00/kg); caixa com 12 a R$ 30,00 = R$ 2,50/un. O estoque passa a ser contado nessa medida e dá para vender fração (0,5 kg, 1,25 m, 250 ml). Unidade com quantidade 1 é o produto normal de sempre.'],
+  quantidadeEmbalagem: ['Quantidade na embalagem', 'Quanto vem na embalagem fechada, na medida escolhida: rolo 10 (m), pacote 500 (g) ou 0,5 (kg), garrafa 1 (L) ou 1000 (ml), caixa 12 (un). Preço por medida = preço da embalagem ÷ essa quantidade.'],
+  precoMedida: ['Preço por medida', 'Calculado sozinho: preço da embalagem ÷ quantidade na embalagem. Pode editar: vira MANUAL e não muda ao trocar o preço da embalagem. “Recalcular da embalagem” volta ao automático. A conversão equivalente aparece ao lado (g ↔ kg, ml ↔ L, cm ↔ m).'],
+  percentualMedida: ['% sobre o custo por medida', 'A % jogada em cima do custo por medida (custo da embalagem ÷ quantidade). Digitou a %, o preço por medida recalcula; digitou o preço por medida, a % recalcula.'],
   vendePorMetro: ['Vende por metro', 'Para contact e plástico adesivo em rolo: informe o comprimento do rolo, o preço de venda por metro e o estoque em metros. Dá para vender 0,5 m, 1,25 m etc. e o estoque baixa em metros.'],
   comprimentoRolo: ['Comprimento do rolo', 'Quantos metros tem o rolo fechado. Ex.: contact 45 cm x 10 m = 10. O custo por metro é o custo do rolo dividido por esse número.'],
   percentualCusto: ['% sobre o custo', 'É a % jogada em cima do custo para formar o preço, só deste produto. Ex.: custo R$ 5,29 e preço R$ 14,72 = 178,3% sobre o custo. Digitou a % (ou o custo), o preço recalcula; digitou o preço, a % recalcula. Não confundir com a margem sobre o preço de venda (nesse exemplo, 64,1%): a margem é quanto sobra de cada R$ 100 vendidos. Se o custo mudar numa nota nova, o preço não muda sozinho — só a % exibida muda; para mudar o preço, edite a % aqui.'],
@@ -263,8 +394,8 @@ function instalarAjudaContextual() {
     'aba-relatorio': 'relatorio', 'aba-ajustes': 'ajustes'
   };
   const porRotulo = {
-    pVendePorMetro: 'vendePorMetro', pComprimentoRolo: 'comprimentoRolo', pPrecoMetro: 'precoMetro',
-    pPercentualCusto: 'percentualCusto', pPercentualMetro: 'percentualMetro', pCustoNota: 'custoNota',
+    pVendePorMetro: 'vendePorMetro', pMedidaPreco: 'medidaPreco', pComprimentoRolo: 'quantidadeEmbalagem', pPrecoMetro: 'precoMedida',
+    pPercentualCusto: 'percentualCusto', pPercentualMetro: 'percentualMedida', pCustoNota: 'custoNota',
     pEstoque: 'estoqueProduto', pEstoqueMinimo: 'estoqueMinimo', pEstoqueIdeal: 'estoqueIdeal',
     pUnidadesPacote: 'unidadesPacote', pPrecoPacote: 'precoPacote', ajusteQtd: 'ajusteEstoque',
     carrinhoDesconto: 'descontoVenda', carrinhoPagamento: 'pagamentoVenda', carrinhoRecebido: 'recebidoVenda',
@@ -392,9 +523,9 @@ function novoUsuario(nome, email, senhaHash, papel) {
   };
 }
 function novoProduto(d) {
-  return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', codigoAlternativo: d.codigoAlternativo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, parseInt(d.estoqueIdeal) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, margemMetroPct: d.margemMetroPct != null ? d.margemMetroPct : null,
+  return normalizarProdutoMetro({ id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', codigoAlternativo: d.codigoAlternativo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, numeroFlexivel(d.estoqueMinimo)) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, numeroFlexivel(d.estoqueIdeal)) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, margemMetroPct: d.margemMetroPct != null ? d.margemMetroPct : null,
     custoNota: Math.max(0, numeroFlexivel(d.custoNota)), custoNotaFornecedor: d.custoNotaFornecedor || '', custoNotaData: d.custoNotaData || '', custoNotaNF: d.custoNotaNF || '',
-    custoManual: !!d.custoManual, custoOrigem: d.custoOrigem || (numeroFlexivel(d.custoNota) > 0 && !d.custoManual ? 'nota' : 'manual'), fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', marca: d.marca || '', ncm: d.ncm || '', cest: d.cest || '', cfop: d.cfop || '', unidadeNota: d.unidadeNota || '', observacaoNota: d.observacaoNota || '', descricao: d.descricao || '', fotos: d.fotos || [], vendePorMetro: !!d.vendePorMetro, sugestaoMetro: !!d.sugestaoMetro, comprimentoRoloMetros: Math.max(0, numeroFlexivel(d.comprimentoRoloMetros)), precoMetro: Math.max(0, numeroFlexivel(d.precoMetro)), precoMetroManual: d.precoMetroManual != null ? !!d.precoMetroManual : numeroFlexivel(d.precoMetro)>0, custoMetro: Math.max(0, numeroFlexivel(d.custoMetro)) };
+    custoManual: !!d.custoManual, custoOrigem: d.custoOrigem || (numeroFlexivel(d.custoNota) > 0 && !d.custoManual ? 'nota' : 'manual'), fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', marca: d.marca || '', ncm: d.ncm || '', cest: d.cest || '', cfop: d.cfop || '', unidadeNota: d.unidadeNota || '', observacaoNota: d.observacaoNota || '', descricao: d.descricao || '', fotos: d.fotos || [], vendePorMetro: !!d.vendePorMetro, sugestaoMetro: !!d.sugestaoMetro, comprimentoRoloMetros: Math.max(0, numeroFlexivel(d.comprimentoRoloMetros)), precoMetro: Math.max(0, numeroFlexivel(d.precoMetro)), precoMetroManual: d.precoMetroManual != null ? !!d.precoMetroManual : numeroFlexivel(d.precoMetro)>0, custoMetro: Math.max(0, numeroFlexivel(d.custoMetro)), medidaPreco: medidaValida(d.medidaPreco), quantidadeEmbalagem: Math.max(0, numeroFlexivel(d.quantidadeEmbalagem)), precoMedida: Math.max(0, numeroFlexivel(d.precoMedida)), precoMedidaManual: d.precoMedidaManual != null ? !!d.precoMedidaManual : undefined, custoMedida: Math.max(0, numeroFlexivel(d.custoMedida)), margemMedidaPct: d.margemMedidaPct != null ? d.margemMedidaPct : null });
 }
 
 /* ---------- autenticação ---------- */
@@ -580,7 +711,7 @@ function aplicarPrecoSelecionados() {
   const exemplos = marcados.slice(0, 3).map(p => {
     const base = precoMarcadosModo === 'margem' ? (p.custo || 0) : (p.preco || 0);
     const novo = base * (1 + pct / 100);
-    const metro = ehProdutoMetro(p) ? ' · metro ' + BRL(precoMetroDe(p)) + ' → ' + BRL(Math.round((precoMarcadosModo === 'margem' ? custoMetroDe(p) : precoMetroDe(p)) * (1 + pct / 100) * 100) / 100) + '/m' : '';
+    const metro = ehProdutoMedida(p) ? ' · ' + simboloMedida(medidaPrecoDe(p)) + ' ' + BRLMedida(precoMedidaDe(p)) + ' → ' + BRLMedida(arredondarPrecoMedida((precoMarcadosModo === 'margem' ? custoMedidaDe(p) : precoMedidaDe(p)) * (1 + pct / 100), medidaPrecoDe(p))) + '/' + simboloMedida(medidaPrecoDe(p)) : '';
     const baseTxt = precoMarcadosModo === 'margem'
       ? 'base: custo ' + BRL(base) + ' + ' + pct + '%'
       : 'base: preço atual ' + BRL(base) + ' ' + (pct >= 0 ? '+' : '−') + ' ' + Math.abs(pct) + '%';
@@ -596,14 +727,14 @@ function aplicarPrecoSelecionados() {
       if (!(p.custo > 0)) { semCusto++; return; }
       p.preco = Math.round(p.custo * (1 + pct / 100) * 100) / 100;
       if ((p.unidadesPacote || 1) > 1) p.precoPacote = Math.round(p.preco * p.unidadesPacote * 100) / 100;
-      if (ehProdutoMetro(p) && p.precoMetroManual) p.precoMetro = Math.round(custoMetroDe(p) * (1 + pct / 100) * 100) / 100; else if (ehProdutoMetro(p)) p.precoMetro = precoMetroDe(p);
+      if (ehProdutoMedida(p) && p.precoMedidaManual) p.precoMedida = arredondarPrecoMedida(custoMedidaDe(p) * (1 + pct / 100), medidaPrecoDe(p)); if (ehProdutoMedida(p)) normalizarProdutoMetro(p);
     } else {
       p.preco = Math.round((p.preco || 0) * (1 + pct / 100) * 100) / 100;
       if (p.precoPacote > 0) p.precoPacote = Math.round(p.precoPacote * (1 + pct / 100) * 100) / 100;
-      if (ehProdutoMetro(p) && p.precoMetroManual && precoMetroDe(p) > 0) p.precoMetro = Math.round(precoMetroDe(p) * (1 + pct / 100) * 100) / 100; else if (ehProdutoMetro(p)) p.precoMetro = precoMetroDe(p);
+      if (ehProdutoMedida(p) && p.precoMedidaManual && precoMedidaDe(p) > 0) p.precoMedida = arredondarPrecoMedida(precoMedidaDe(p) * (1 + pct / 100), medidaPrecoDe(p)); if (ehProdutoMedida(p)) normalizarProdutoMetro(p);
     }
   });
-  marcados.forEach(p => { p.margemPct = percentualSobreCusto(p.preco, p.custo) == null ? null : Math.round(percentualSobreCusto(p.preco, p.custo) * 10) / 10; if (ehProdutoMetro(p)) p.margemMetroPct = percentualSobreCusto(precoMetroDe(p), custoMetroDe(p)) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(p), custoMetroDe(p)) * 10) / 10; });
+  marcados.forEach(p => { p.margemPct = percentualSobreCusto(p.preco, p.custo) == null ? null : Math.round(percentualSobreCusto(p.preco, p.custo) * 10) / 10; if (ehProdutoMedida(p)) { p.margemMedidaPct = percentualSobreCusto(precoMedidaDe(p), custoMedidaDe(p)) == null ? null : Math.round(percentualSobreCusto(precoMedidaDe(p), custoMedidaDe(p)) * 10) / 10; p.margemMetroPct = p.margemMedidaPct; } });
   salvarDB(); renderizarCatalogo();
   alert('Preços atualizados em ' + (marcados.length - semCusto) + ' produto(s).' + (semCusto ? ' ' + semCusto + ' sem custo cadastrado ficaram como estavam (modo margem precisa do custo).' : ''));
 }
@@ -671,8 +802,8 @@ function estoqueMinimoDe(p) { return p.estoqueMinimo != null ? Math.max(0, numer
 function precisaRepor(p) { const m = estoqueMinimoDe(p); return m > 0 && (p.estoque || 0) <= m; }
 /* valor do estoque sempre por UNIDADE: se preco/custo ainda for do pacote
    (produto antigo nao convertido), divide pelas unidades do pacote */
-function precoUnitarioEstoque(p) { if (ehProdutoMetro(p)) return precoMetroDe(p); const up = Math.max(1, parseInt(p.unidadesPacote) || 1); return (up > 1 && p.precoPacote > 0 && Math.abs((p.preco||0) - p.precoPacote) < 0.01) ? p.preco / up : (p.preco || 0); }
-function custoUnitarioEstoque(p) { if (ehProdutoMetro(p)) return custoMetroDe(p); const up = Math.max(1, parseInt(p.unidadesPacote) || 1); return (up > 1 && p.custoPacote > 0 && Math.abs((p.custo||0) - p.custoPacote) < 0.01) ? p.custo / up : (p.custo || 0); }
+function precoUnitarioEstoque(p) { if (ehProdutoMedida(p)) return precoMedidaDe(p); const up = Math.max(1, parseInt(p.unidadesPacote) || 1); return (up > 1 && p.precoPacote > 0 && Math.abs((p.preco||0) - p.precoPacote) < 0.01) ? p.preco / up : (p.preco || 0); }
+function custoUnitarioEstoque(p) { if (ehProdutoMedida(p)) return custoMedidaDe(p); const up = Math.max(1, parseInt(p.unidadesPacote) || 1); return (up > 1 && p.custoPacote > 0 && Math.abs((p.custo||0) - p.custoPacote) < 0.01) ? p.custo / up : (p.custo || 0); }
 let filtroReporCatalogo = false;
 /* Conversão automática dos pacotes importados ANTES da função existir
    (foto do Marco: caixa c/12 com estoque 1 e preço da caixa R$ 53,87).
@@ -787,10 +918,10 @@ function renderizarCatalogo() {
       ${imgAmpliavel(p)}
       <div class="info">
         <strong>${esc(p.nome)}</strong> ${p.fotos && p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
-        ${ehRoloMetro(p) && precoMetroDe(p) > 0 ? `<div class="preco">${BRL(precoMetroDe(p))}<span class="meta">/m</span></div><div class="meta">rolo ${formatarQtd(comprimentoRoloDe(p), 'm')}: ${BRL(p.preco)} · custo ${BRL(custoMetroDe(p))}/m${p.sugestaoMetro ? ' · confira o estoque em metros em Editar' : ''}</div>` : `<div class="preco">${BRL(p.preco)}${(p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>${ehRoloMetro(p) ? '<div class="meta">🧻 Rolo de ' + formatarQtd(comprimentoRoloDe(p), 'm') + ' · custo ' + BRL(custoMetroDe(p)) + '/m · defina o preço do rolo</div>' : ''}`}
-        ${numeroFlexivel(p.custo) > 0 && numeroFlexivel(p.preco) > 0 ? `<div class="meta">custo ${BRL(p.custo)} · +${formatarPercentual(percentualSobreCusto(p.preco, p.custo))} sobre o custo${ehProdutoMetro(p) && precoMetroDe(p) > 0 && custoMetroDe(p) > 0 ? ' · metro +' + formatarPercentual(percentualSobreCusto(precoMetroDe(p), custoMetroDe(p))) : ''}</div>` : ''}
+        ${ehMedidaExibicao(p) && precoMedidaDe(p) > 0 ? `<div class="preco">${BRLMedida(precoMedidaDe(p))}<span class="meta">/${simboloMedida(medidaPrecoDe(p))}</span></div><div class="meta">${nomeEmbalagemDe(p)} ${formatarQtd(quantidadeEmbalagemDe(p), simboloMedida(medidaPrecoDe(p)))}: ${BRL(p.preco)} · custo ${BRLMedida(custoMedidaDe(p))}/${simboloMedida(medidaPrecoDe(p))}${textoConversaoMedida(p) ? ' · ' + textoConversaoMedida(p) : ''}${p.sugestaoMetro ? ' · confira o estoque em metros em Editar' : ''}</div>` : `<div class="preco">${BRL(p.preco)}${(p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>${ehMedidaExibicao(p) ? '<div class="meta">' + nomeEmbalagemDe(p) + ' de ' + formatarQtd(quantidadeEmbalagemDe(p), simboloMedida(medidaPrecoDe(p))) + ' · custo ' + BRLMedida(custoMedidaDe(p)) + '/' + simboloMedida(medidaPrecoDe(p)) + ' · defina o preço da embalagem</div>' : ''}`}
+        ${numeroFlexivel(p.custo) > 0 && numeroFlexivel(p.preco) > 0 ? `<div class="meta">custo ${BRL(p.custo)} · +${formatarPercentual(percentualSobreCusto(p.preco, p.custo))} sobre o custo${ehProdutoMedida(p) && precoMedidaDe(p) > 0 && custoMedidaDe(p) > 0 ? ' · ' + simboloMedida(medidaPrecoDe(p)) + ' +' + formatarPercentual(percentualSobreCusto(precoMedidaDe(p), custoMedidaDe(p))) : ''}</div>` : ''}
         ${(p.unidadesPacote||1)>1?`<div class="meta">Pacote c/${p.unidadesPacote}: ${p.precoPacote?BRL(p.precoPacote):'—'} · custo un. ${BRL(p.custo)} · custo pacote ${BRL(p.custoPacote||p.custo*p.unidadesPacote)}</div>`:''}
-        <div class="meta">${esc(p.categoria || '')}${p.marca ? ' · ' + esc(p.marca) : ''}${p.codigo ? ' · cód. barras ' + esc(p.codigo) : ''}${p.codigoAlternativo ? ' · pacote ' + esc(p.codigoAlternativo) : ''} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${estoqueTextoProduto(p)}${precisaRepor(p) ? ' ⚠ repor (mín. ' + formatarQtd(estoqueMinimoDe(p), ehProdutoMetro(p) ? 'm' : 'un.') + ')' : ''}${estoqueIdealDe(p) ? ' · ideal ' + formatarQtd(estoqueIdealDe(p), ehProdutoMetro(p) ? 'm' : 'un.') : ''}${(p.unidadesPacote||1)>1?' (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
+        <div class="meta">${esc(p.categoria || '')}${p.marca ? ' · ' + esc(p.marca) : ''}${p.codigo ? ' · cód. barras ' + esc(p.codigo) : ''}${p.codigoAlternativo ? ' · pacote ' + esc(p.codigoAlternativo) : ''} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${estoqueTextoProduto(p)}${precisaRepor(p) ? ' ⚠ repor (mín. ' + formatarQtd(estoqueMinimoDe(p), simboloEstoque(p)) + ')' : ''}${estoqueIdealDe(p) ? ' · ideal ' + formatarQtd(estoqueIdealDe(p), simboloEstoque(p)) : ''}${(p.unidadesPacote||1)>1?' (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
       </div>
       <div class="linha">
         <button class="btn peq" data-vender="${p.id}">🛒 Vender</button>${botaoAjuda('venderProduto')}
@@ -831,20 +962,24 @@ function renderizarCatalogo() {
 function carrinhoDe(u) { if (!Array.isArray(u.carrinho)) u.carrinho = []; return u.carrinho; }
 function unidadesDoItem(p, item) {
   if (item.tipo === 'pacote') return item.qtd * (p.unidadesPacote || 1);
-  if (item.tipo === 'rolo') return arredondarQtd(item.qtd * comprimentoRoloDe(p));
+  if (item.tipo === 'rolo' || item.tipo === 'embalagem') return arredondarQtd(item.qtd * quantidadeEmbalagemDe(p));
   return arredondarQtd(item.qtd);
 }
 function precoDoItem(p, item) {
   if (item.precoUnit != null) return item.precoUnit;
   if (item.tipo === 'pacote') return p.precoPacote || 0;
-  if (item.tipo === 'metro') return precoMetroDe(p);
-  return p.preco || 0; /* unidade ou rolo inteiro */
+  if (item.tipo === 'metro' || item.tipo === 'medida') return precoMedidaDe(p);
+  return p.preco || 0; /* unidade, rolo ou embalagem inteira */
 }
 function rotuloTipoItem(p, item) {
   if (item.tipo === 'pacote') return 'pacote c/' + (p.unidadesPacote || 1);
-  if (item.tipo === 'metro') return formatarQtd(item.qtd, 'm');
+  if (item.tipo === 'metro' || item.tipo === 'medida') return formatarQtd(item.qtd, simboloMedida(item.medida || medidaPrecoDe(p)));
   if (item.tipo === 'rolo') return formatarQtd(item.qtd) + ' rolo(s) de ' + formatarQtd(comprimentoRoloDe(p), 'm');
+  if (item.tipo === 'embalagem') return formatarQtd(item.qtd) + ' embalagem(ns) de ' + formatarQtd(quantidadeEmbalagemDe(p), simboloMedida(medidaPrecoDe(p)));
   return formatarQtd(item.qtd) + ' un.';
+}
+function itemFracionario(p, item) {
+  return item && (item.tipo === 'metro' || (item.tipo === 'medida' && medidaFracionada(item.medida || medidaPrecoDe(p))));
 }
 function totalCarrinho(u) {
   return carrinhoDe(u).reduce((s, item) => {
@@ -854,7 +989,7 @@ function totalCarrinho(u) {
 }
 function atualizarBadgeCarrinho() {
   const u = usuarioAtual(); const b = $('badgeCarrinho'); if (!b) return;
-  const n = u ? carrinhoDe(u).reduce((s, i) => s + (i.tipo === 'metro' ? 1 : i.qtd), 0) : 0;
+  const n = u ? carrinhoDe(u).reduce((s, i) => s + (itemFracionario(u.produtos.find(x => x.id === i.produtoId) || {}, i) ? 1 : i.qtd), 0) : 0;
   b.textContent = n ? '(' + n + ' · ' + BRL(totalCarrinho(u)) + ')' : '';
 }
 function adicionarAoCarrinho(id, tipo, qtd) {
@@ -863,20 +998,25 @@ function adicionarAoCarrinho(id, tipo, qtd) {
   if (!p) return 'Produto não encontrado.';
   if ((p.estoque || 0) <= 0) return 'Produto sem estoque: ' + p.nome;
   if (tipo === 'metro' || tipo === 'rolo') {
-    if (!ehProdutoMetro(p)) return '"' + p.nome + '" ainda não vende por metro: abra Editar, marque "Vende por metro", informe comprimento do rolo e preço por metro.';
-    if (tipo === 'metro' && !(precoMetroDe(p) > 0)) return 'Falta definir o preço por metro de "' + p.nome + '" em Editar.';
-  } else if (tipo === 'pacote' && !((p.unidadesPacote || 1) > 1 && p.precoPacote > 0)) tipo = 'unidade';
-  else if (tipo !== 'pacote') tipo = ehProdutoMetro(p) ? 'metro' : 'unidade';
-  qtd = tipo === 'metro' ? arredondarQtd(numeroFlexivel(qtd)) : Math.max(1, parseInt(qtd) || 1);
-  if (!(qtd > 0)) return 'Informe uma quantidade maior que zero' + (tipo === 'metro' ? ' em metros (ex.: 0,5).' : '.');
+    if (!ehProdutoMetro(p)) return '"' + p.nome + '" ainda não vende por metro: abra Editar, escolha a medida Metro, informe a quantidade na embalagem e o preço.';
+    if (tipo === 'metro' && !(precoMedidaDe(p) > 0)) return 'Falta definir o preço por metro de "' + p.nome + '" em Editar.';
+  } else if (tipo === 'medida' || tipo === 'embalagem') {
+    if (!ehProdutoMedida(p)) return '"' + p.nome + '" ainda não vende por medida: abra Editar, escolha a medida e a quantidade na embalagem.';
+    if (tipo === 'medida' && !(precoMedidaDe(p) > 0)) return 'Falta definir o preço por ' + nomeMedida(medidaPrecoDe(p)) + ' de "' + p.nome + '" em Editar.';
+  } else if (tipo === 'pacote' && !((p.unidadesPacote || 1) > 1 && p.precoPacote > 0)) tipo = ehProdutoMedida(p) ? 'medida' : 'unidade';
+  else if (tipo !== 'pacote') tipo = ehProdutoMedida(p) ? (medidaPrecoDe(p) === 'm' ? 'metro' : 'medida') : 'unidade';
+  const frac = tipo === 'metro' || (tipo === 'medida' && medidaFracionada(medidaPrecoDe(p)));
+  qtd = frac ? arredondarQtd(numeroFlexivel(qtd)) : Math.max(1, parseInt(qtd) || 1);
+  if (!(qtd > 0)) return 'Informe uma quantidade maior que zero' + (frac ? ' em ' + simboloMedida(medidaPrecoDe(p)) + ' (ex.: 0,5).' : '.');
   const carrinho = carrinhoDe(u);
   const jaNoCarrinho = carrinho.filter(i => i.produtoId === id)
     .reduce((s, i) => s + unidadesDoItem(p, i), 0);
   const pedidas = unidadesDoItem(p, { tipo, qtd });
   if (arredondarQtd(jaNoCarrinho + pedidas) > arredondarQtd(p.estoque))
-    return 'Estoque insuficiente de "' + p.nome + '": tem ' + estoqueTextoProduto(p) + (jaNoCarrinho ? ' e já há ' + formatarQtd(jaNoCarrinho, ehProdutoMetro(p) ? 'm' : 'un.') + ' no carrinho.' : '.');
+    return 'Estoque insuficiente de "' + p.nome + '": tem ' + estoqueTextoProduto(p) + (jaNoCarrinho ? ' e já há ' + formatarQtd(jaNoCarrinho, simboloEstoque(p)) + ' no carrinho.' : '.');
   const existente = carrinho.find(i => i.produtoId === id && i.tipo === tipo && i.precoUnit == null);
-  if (existente) existente.qtd = arredondarQtd(existente.qtd + qtd); else carrinho.push({ produtoId: id, tipo, qtd });
+  if (existente) existente.qtd = arredondarQtd(existente.qtd + qtd);
+  else carrinho.push({ produtoId: id, tipo, qtd, medida: (tipo === 'medida' || tipo === 'embalagem') ? medidaPrecoDe(p) : undefined });
   salvarDB(); atualizarBadgeCarrinho();
   return null;
 }
@@ -895,6 +1035,12 @@ function venderRapido(id) {
     if (escolha === null) return;
     if (!/rolo/i.test(escolha)) return alert('Para vender cortado, confira o estoque em metros em Editar (o preço por metro já é ' + BRL(precoMetroDe(p)) + '/m).');
     tipo = 'unidade'; qtd = 1;
+  } else if (ehProdutoMedida(p) && medidaPrecoDe(p) !== 'un') {
+    const simb = simboloMedida(medidaPrecoDe(p));
+    const escolha = prompt('Vender "' + p.nome + '":\n• digite a quantidade em ' + simb + ' (ex.: 0,5 ou 1,25) a ' + BRLMedida(precoMedidaDe(p)) + '/' + simb + '\n• ou digite EMBALAGEM para a embalagem inteira de ' + formatarQtd(quantidadeEmbalagemDe(p), simb) + ' por ' + BRL(p.preco) + '\nEstoque: ' + estoqueTextoProduto(p), '1');
+    if (escolha === null) return;
+    if (/embalagem|inteir/i.test(escolha)) tipo = 'embalagem';
+    else { tipo = 'medida'; qtd = numeroFlexivel(escolha); if (!(qtd > 0)) return alert('Informe a quantidade em ' + simb + ', ex.: 0,5 — ou digite EMBALAGEM.'); }
   } else if ((p.unidadesPacote || 1) > 1 && p.precoPacote > 0) {
     const escolha = prompt('Adicionar ao carrinho: 1 UNIDADE (' + BRL(p.preco) + ') ou 1 PACOTE c/' + p.unidadesPacote + ' (' + BRL(p.precoPacote) + ')?\nDigite: unidade ou pacote', 'unidade');
     if (escolha === null) return;
@@ -934,7 +1080,7 @@ function atualizarSeletorCarrinho(u) {
   const anterior = sel.value;
   const ordenados = u.produtos.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
   sel.innerHTML = '<option value="">Selecione um produto…</option>' + ordenados
-    .map(p => `<option value="${esc(p.id)}"${p.estoque > 0 ? '' : ' disabled'}>${esc(p.nome)} — ${ehProdutoMetro(p) ? BRL(precoMetroDe(p)) + '/m · rolo ' + BRL(p.preco) : BRL(p.preco)}${(p.unidadesPacote||1)>1 && p.precoPacote ? ' · pacote c/' + p.unidadesPacote + ' ' + BRL(p.precoPacote) : ''} (${p.estoque > 0 ? 'estoque ' + estoqueTextoProduto(p) : 'sem estoque'})</option>`).join('')
+    .map(p => `<option value="${esc(p.id)}"${p.estoque > 0 ? '' : ' disabled'}>${esc(p.nome)} — ${ehMedidaExibicao(p) ? precoPrincipalTexto(p) + ' · ' + nomeEmbalagemDe(p) + ' ' + BRL(p.preco) : BRL(p.preco)}${(p.unidadesPacote||1)>1 && p.precoPacote ? ' · pacote c/' + p.unidadesPacote + ' ' + BRL(p.precoPacote) : ''} (${p.estoque > 0 ? 'estoque ' + estoqueTextoProduto(p) : 'sem estoque'})</option>`).join('')
     + (ordenados.length ? '' : '<option value="" disabled>Nenhum produto cadastrado — cadastre no catálogo</option>');
   const aindaValido = ordenados.some(p => p.id === anterior && p.estoque > 0);
   sel.value = aindaValido ? anterior : '';
@@ -946,17 +1092,22 @@ function atualizarTipoCarrinho(u) {
   const p = u.produtos.find(x => x.id === sel.value);
   const temPacote = !!(p && (p.unidadesPacote || 1) > 1 && p.precoPacote > 0);
   const temMetro = ehProdutoMetro(p);
+  const temMedida = ehProdutoMedida(p);
   const op = v => tipo.querySelector ? tipo.querySelector('option[value="' + v + '"]') : null;
-  const opPacote = op('pacote'), opMetro = op('metro'), opRolo = op('rolo'), opUnidade = op('unidade');
+  const opPacote = op('pacote'), opMetro = op('metro'), opRolo = op('rolo'), opUnidade = op('unidade'), opMedida = op('medida'), opEmb = op('embalagem');
   if (opPacote) { opPacote.disabled = !temPacote; opPacote.textContent = temPacote ? 'Pacote/caixa c/' + p.unidadesPacote : 'Pacote/caixa'; }
-  if (opMetro) { opMetro.disabled = !temMetro; opMetro.textContent = temMetro ? 'Metro (' + BRL(precoMetroDe(p)) + '/m)' : 'Metro (rolo)'; }
+  if (opMetro) { opMetro.disabled = !temMetro; opMetro.textContent = temMetro ? 'Metro (' + BRL(precoMedidaDe(p)) + '/m)' : 'Metro (rolo)'; }
   if (opRolo) { opRolo.disabled = !temMetro; opRolo.textContent = temMetro ? 'Rolo inteiro ' + formatarQtd(comprimentoRoloDe(p), 'm') : 'Rolo inteiro'; }
-  if (opUnidade) opUnidade.disabled = temMetro;
+  if (opMedida) { opMedida.disabled = !temMedida || temMetro; opMedida.textContent = temMedida && !temMetro ? 'Por ' + nomeMedida(medidaPrecoDe(p)) + ' (' + BRLMedida(precoMedidaDe(p)) + '/' + simboloMedida(medidaPrecoDe(p)) + ')' : 'Por medida'; }
+  if (opEmb) { opEmb.disabled = !temMedida || temMetro; opEmb.textContent = temMedida && !temMetro ? 'Embalagem inteira ' + formatarQtd(quantidadeEmbalagemDe(p), simboloMedida(medidaPrecoDe(p))) : 'Embalagem inteira'; }
+  if (opUnidade) opUnidade.disabled = temMedida && medidaPrecoDe(p) !== 'un';
   if (temMetro && !['metro', 'rolo'].includes(tipo.value)) tipo.value = 'metro';
-  if (!temMetro && ['metro', 'rolo'].includes(tipo.value)) tipo.value = 'unidade';
-  if (!temPacote && tipo.value === 'pacote') tipo.value = temMetro ? 'metro' : 'unidade';
+  if (temMedida && !temMetro && !['medida', 'embalagem', 'pacote'].includes(tipo.value)) tipo.value = 'medida';
+  if (!temMedida && ['metro', 'rolo', 'medida', 'embalagem'].includes(tipo.value)) tipo.value = 'unidade';
+  if (!temPacote && tipo.value === 'pacote') tipo.value = temMetro ? 'metro' : temMedida ? 'medida' : 'unidade';
   const qtdEl = $('carrinhoQtd');
-  if (qtdEl) { qtdEl.step = tipo.value === 'metro' ? '0.1' : '1'; qtdEl.min = tipo.value === 'metro' ? '0.1' : '1'; }
+  const frac = tipo.value === 'metro' || (tipo.value === 'medida' && p && medidaFracionada(medidaPrecoDe(p)));
+  if (qtdEl) { qtdEl.step = frac ? '0.1' : '1'; qtdEl.min = frac ? '0.1' : '1'; }
 }
 function renderizarVendas() {
   const u = usuarioAtual(); if (!u) return;
@@ -979,10 +1130,10 @@ function renderizarVendas() {
       return `<div class="produto">
         ${imgAmpliavel(p)}
         <div class="info"><strong>${esc(p.nome)}</strong> <span class="meta">(${esc(rotuloTipoItem(p, item))})</span>
-          <div class="meta">${BRL(preco)} ${item.tipo === 'pacote' ? '/ pacote' : item.tipo === 'metro' ? '/ metro' : item.tipo === 'rolo' ? '/ rolo' : '/ unidade'} · estoque ${estoqueTextoProduto(p)}</div>
+          <div class="meta">${BRLMedida(preco)} ${item.tipo === 'pacote' ? '/ pacote' : (item.tipo === 'metro' || item.tipo === 'medida') ? '/ ' + simboloMedida(item.medida || medidaPrecoDe(p)) : item.tipo === 'rolo' ? '/ rolo' : item.tipo === 'embalagem' ? '/ embalagem' : '/ unidade'} · estoque ${estoqueTextoProduto(p)}</div>
           <div class="linha" style="gap:6px;align-items:center;margin-top:4px">
             <button class="btn sec peq" data-carrinho-menos="${i}">−</button>
-            <strong>${formatarQtd(item.qtd, item.tipo === 'metro' ? 'm' : '')}</strong>
+            <strong>${formatarQtd(item.qtd, (item.tipo === 'metro' || item.tipo === 'medida') ? simboloMedida(item.medida || medidaPrecoDe(p)) : '')}</strong>
             <button class="btn sec peq" data-carrinho-mais="${i}">+</button>
             <button class="btn sec peq" data-carrinho-remover="${i}">Remover</button>${botaoAjuda('carrinho')}
           </div>
@@ -990,13 +1141,13 @@ function renderizarVendas() {
         <div class="preco">${BRL(preco * item.qtd)}</div>
       </div>`;
     }).join('');
-    el.querySelectorAll('[data-carrinho-mais]').forEach(b => b.onclick = () => { const it = carrinhoDe(u)[+b.dataset.carrinhoMais]; alterarQtdCarrinho(+b.dataset.carrinhoMais, it && it.tipo === 'metro' ? 0.5 : 1); });
-    el.querySelectorAll('[data-carrinho-menos]').forEach(b => b.onclick = () => { const it = carrinhoDe(u)[+b.dataset.carrinhoMenos]; alterarQtdCarrinho(+b.dataset.carrinhoMenos, it && it.tipo === 'metro' ? -0.5 : -1); });
+    el.querySelectorAll('[data-carrinho-mais]').forEach(b => b.onclick = () => { const it = carrinhoDe(u)[+b.dataset.carrinhoMais]; alterarQtdCarrinho(+b.dataset.carrinhoMais, it && itemFracionario(u.produtos.find(x => x.id === it.produtoId) || {}, it) ? 0.5 : 1); });
+    el.querySelectorAll('[data-carrinho-menos]').forEach(b => b.onclick = () => { const it = carrinhoDe(u)[+b.dataset.carrinhoMenos]; alterarQtdCarrinho(+b.dataset.carrinhoMenos, it && itemFracionario(u.produtos.find(x => x.id === it.produtoId) || {}, it) ? -0.5 : -1); });
     el.querySelectorAll('[data-carrinho-remover]').forEach(b => b.onclick = () => { carrinhoDe(u).splice(+b.dataset.carrinhoRemover, 1); salvarDB(); renderizarVendas(); });
   }
   const subtotal = totalCarrinho(u);
   const desconto = Math.min(subtotal, Math.max(0, parseFloat(String(($('carrinhoDesconto') || {}).value || '').replace(',', '.')) || 0));
-  const qtdItens = carrinho.reduce((s, i) => s + (i.tipo === 'metro' ? 1 : i.qtd), 0);
+  const qtdItens = carrinho.reduce((s, i) => s + (itemFracionario(u.produtos.find(x => x.id === i.produtoId) || {}, i) ? 1 : i.qtd), 0);
   const resumo = $('resumoCarrinho');
   const recebido = parseFloat(String(($('carrinhoRecebido') || {}).value || '').replace(',', '.')) || 0;
   const totalVenda = subtotal - desconto;
@@ -1047,7 +1198,7 @@ function finalizarVendaCarrinho() {
     if (!p) return mostrarMsg($('msgFinalizarVenda'), 'Um produto do carrinho foi removido do catálogo. Remova-o do carrinho e tente de novo.', 'erro');
     porProduto[p.id] = arredondarQtd((porProduto[p.id] || 0) + unidadesDoItem(p, item));
     if (porProduto[p.id] > arredondarQtd(p.estoque))
-      return mostrarMsg($('msgFinalizarVenda'), 'Estoque insuficiente de "' + p.nome + '": carrinho pede ' + formatarQtd(porProduto[p.id], ehProdutoMetro(p) ? 'm' : 'un.') + ', estoque tem ' + estoqueTextoProduto(p) + '.', 'erro');
+      return mostrarMsg($('msgFinalizarVenda'), 'Estoque insuficiente de "' + p.nome + '": carrinho pede ' + formatarQtd(porProduto[p.id], simboloEstoque(p)) + ', estoque tem ' + estoqueTextoProduto(p) + '.', 'erro');
   }
   const subtotal = totalCarrinho(u);
   const desconto = Math.min(subtotal, Math.max(0, parseFloat(String(($('carrinhoDesconto') || {}).value || '').replace(',', '.')) || 0));
@@ -1059,7 +1210,7 @@ function finalizarVendaCarrinho() {
     const preco = precoDoItem(p, item);
     return { produtoId: p.id, nome: p.nome + (item.tipo === 'unidade' ? '' : ' (' + rotuloTipoItem(p, item) + ')'),
       tipo: item.tipo, qtdItens: item.qtd, quantidade: unidadesDoItem(p, item),
-      precoUnit: preco, custoUnit: ehProdutoMetro(p) ? custoMetroDe(p) : custoUnitarioEstoque(p), total: Math.round(preco * item.qtd * 100) / 100 };
+      precoUnit: preco, custoUnit: (item.tipo === 'metro' || item.tipo === 'medida') ? custoMedidaDe(p) : (item.tipo === 'rolo' || item.tipo === 'embalagem') ? (p.custo || 0) : custoUnitarioEstoque(p), medida: item.medida || ((item.tipo === 'metro' || item.tipo === 'medida') ? medidaPrecoDe(p) : undefined), total: Math.round(preco * item.qtd * 100) / 100 };
   });
   const vendaId = uid();
   const origemVenda = origemProximaVenda || 'venda';
@@ -1068,7 +1219,7 @@ function finalizarVendaCarrinho() {
     const p = u.produtos.find(x => x.id === produtoId);
     alterarEstoque(u, p, -qtd, 'saida', origemVenda === 'orçamento convertido' ? 'Venda de orçamento convertido' : 'Venda finalizada', origemVenda, vendaId);
   });
-  const qtdItens = itens.reduce((s, i) => s + (i.tipo === 'metro' ? 1 : i.qtdItens), 0);
+  const qtdItens = itens.reduce((s, i) => s + (itemFracionario(u.produtos.find(x => x.id === i.produtoId) || {}, i) ? 1 : i.qtdItens), 0);
   const fiadoVencimento = pagamento === 'Fiado'
     ? ((($('carrinhoFiadoVencimento') || {}).value || '').match(/^\d{4}-\d{2}-\d{2}$/) ? $('carrinhoFiadoVencimento').value : somarDiasISO(data, 30))
     : null;
@@ -1091,34 +1242,37 @@ function finalizarVendaCarrinho() {
    No metro: digitou a % do metro recalcula o preço/metro; preço/metro,
    custo ou comprimento mudando só recalculam a % do metro exibida. */
 let precoMetroManualForm=false;
+function medidaForm() { return medidaValida(($('pMedidaPreco') || {}).value) || 'un'; }
 function recalcularPrecoMetroForm(){precoMetroManualForm=false;sincronizarPercentualMetroForm('recalcular');atualizarCamposMetroForm();}
 function sincronizarPercentualMetroForm(origem) {
+  const medida = medidaForm(), simb = simboloMedida(medida);
   const comp = numeroFlexivel(($('pComprimentoRolo') || {}).value);
-  const custoRolo = numeroFlexivel(($('pCusto') || {}).value);
-  const custoMetro = comp > 0 ? custoRolo / comp : 0;
-  const precoMetroEl = $('pPrecoMetro'), pctMetroEl = $('pPercentualMetro');
-  if (origem === 'precoMetro') precoMetroManualForm = numeroFlexivel(precoMetroEl && precoMetroEl.value) > 0;
-  if (origem !== 'precoMetro' && origem !== 'percentualMetro' && !precoMetroManualForm && precoMetroEl) {
-    const precoRolo=numeroFlexivel(($('pPreco')||{}).value);
-    precoMetroEl.value = comp>0&&precoRolo>0 ? (Math.round(precoRolo/comp*100)/100).toFixed(2) : '';
+  const custoEmb = numeroFlexivel(($('pCusto') || {}).value);
+  const custoMedida = comp > 0 ? custoEmb / comp : 0;
+  const precoEl = $('pPrecoMetro'), pctEl = $('pPercentualMetro');
+  if (origem === 'medida') precoMetroManualForm = false;
+  if (origem === 'precoMetro' || origem === 'precoMedida') precoMetroManualForm = numeroFlexivel(precoEl && precoEl.value) > 0;
+  if (!['precoMetro', 'precoMedida', 'percentualMetro', 'percentualMedida'].includes(origem) && !precoMetroManualForm && precoEl) {
+    const precoEmb = numeroFlexivel(($('pPreco') || {}).value);
+    precoEl.value = comp > 0 && precoEmb > 0 ? arredondarPrecoMedida(precoEmb / comp, medida) : '';
   }
-  if (origem === 'percentualMetro') {
-    const txt = pctMetroEl ? String(pctMetroEl.value).trim() : '';
-    if (custoMetro > 0 && percentualDigitadoValido(txt) && numeroFlexivel(txt) >= -100 && precoMetroEl) {
-      precoMetroEl.value = precoPorPercentualCusto(custoMetro, numeroFlexivel(txt)).toFixed(2); precoMetroManualForm=true;
+  if (origem === 'percentualMetro' || origem === 'percentualMedida') {
+    const txt = pctEl ? String(pctEl.value).trim() : '';
+    if (custoMedida > 0 && percentualDigitadoValido(txt) && numeroFlexivel(txt) >= -100 && precoEl) {
+      precoEl.value = arredondarPrecoMedida(precoPorPercentualCusto(custoMedida, numeroFlexivel(txt)), medida); precoMetroManualForm = true;
     }
-  } else if (pctMetroEl) {
-    const pct = percentualSobreCusto(numeroFlexivel(precoMetroEl && precoMetroEl.value), custoMetro);
-    pctMetroEl.value = pct == null ? '' : formatarPercentualNumero(pct);
+  } else if (pctEl) {
+    const pct = percentualSobreCusto(numeroFlexivel(precoEl && precoEl.value), custoMedida);
+    pctEl.value = pct == null ? '' : formatarPercentualNumero(pct);
   }
-  const precoMetro = numeroFlexivel(precoMetroEl && precoMetroEl.value);
+  const precoMedida = numeroFlexivel(precoEl && precoEl.value);
   const el = $('pMargemMetroTexto');
-  if (el) el.textContent = custoMetro > 0 && precoMetro > 0
-    ? 'Margem do metro sobre o preço/metro: ' + formatarPercentual(margemSobrePreco(precoMetro, custoMetro))
-    : 'Margem do metro sobre o preço/metro: — (informe comprimento, custo do rolo e preço por metro)';
+  if (el) el.textContent = custoMedida > 0 && precoMedida > 0
+    ? 'Margem sobre o preço/' + simb + ': ' + formatarPercentual(margemSobrePreco(precoMedida, custoMedida))
+    : 'Margem sobre o preço/' + simb + ': — (informe quantidade na embalagem, custo e preço por ' + nomeMedida(medida) + ')';
 }
 function sincronizarPercentualForm(origem) {
-  if (origem === 'precoMetro' || origem === 'percentualMetro' || origem === 'comprimento') {
+  if (['precoMetro', 'precoMedida', 'percentualMetro', 'percentualMedida', 'comprimento', 'medida'].includes(origem)) {
     sincronizarPercentualMetroForm(origem);
     return;
   }
@@ -1185,26 +1339,40 @@ function voltarCustoNotaForm() {
   atualizarInfoCustoNotaForm();
 }
 function atualizarCamposMetroForm() {
-  const ativo = !!($('pVendePorMetro') && $('pVendePorMetro').checked);
+  const medida = medidaForm(), simb = simboloMedida(medida);
+  const ativa = !(medida === 'un' && numeroFlexivel(($('pComprimentoRolo') || {}).value) <= 1);
   const comp = numeroFlexivel(($('pComprimentoRolo') || {}).value);
   const custo = numeroFlexivel(($('pCusto') || {}).value);
-  const precoMetro = numeroFlexivel(($('pPrecoMetro') || {}).value);
+  const precoMedida = numeroFlexivel(($('pPrecoMetro') || {}).value);
+  const emb = medida === 'm' ? 'rolo' : 'embalagem';
+  const chk = $('pVendePorMetro'); if (chk) chk.checked = medida === 'm';
+  const labQtd = $('labelPComprimentoRolo');
+  if (labQtd) labQtd.textContent = medida === 'm' ? 'Comprimento do rolo (metros)' : 'Quantidade na embalagem (' + simb + ')';
+  const labPm = $('labelPPrecoMetro');
+  if (labPm) labPm.textContent = 'Preço de venda por ' + nomeMedida(medida) + ' (R$/' + simb + ')';
+  const labPct = $('labelPPercentualMetro');
+  if (labPct) labPct.textContent = '% sobre o custo/' + simb;
   const el = $('pCustoMetroTexto');
   if (el) el.textContent = comp > 0
-    ? 'Custo por metro: ' + BRL(custo / comp) + '/m (custo do rolo ' + BRL(custo) + ' ÷ ' + formatarQtd(comp, 'm') + ')' +
-      (precoMetro > 0 ? ' · margem de ' + BRL(precoMetro - custo / comp) + '/m' : ' · defina o preço por metro acima')
-    : 'Custo por metro: — (informe o comprimento do rolo; vem do custo do rolo ÷ comprimento)';
+    ? 'Custo por ' + nomeMedida(medida) + ': ' + BRLMedida(custo / comp) + '/' + simb + ' (custo da ' + emb + ' ' + BRL(custo) + ' ÷ ' + formatarQtd(comp, simb) + ')' +
+      (precoMedida > 0 ? ' · margem de ' + BRLMedida(precoMedida - custo / comp) + '/' + simb : ' · defina o preço por ' + nomeMedida(medida) + ' acima')
+    : 'Custo por ' + nomeMedida(medida) + ': — (informe a quantidade na embalagem; vem do custo da ' + emb + ' ÷ quantidade)';
   const aviso = $('pMetroAviso');
-  if (aviso) aviso.textContent = ativo
-    ? 'Vendendo por metro: estoque abaixo é em METROS (1 rolo de ' + formatarQtd(comp || 0, 'm') + ' = ' + formatarQtd(comp || 0) + '). O preço de venda acima é o do rolo inteiro.'
-    : 'Marque para vender cortado por metro (0,5 m, 1,25 m…). O preço acima continua sendo o do rolo inteiro; o estoque passa a ser contado em metros.';
-  const infoPm=$('pPrecoMetroInfo'), btnRec=$('btnRecalcularPrecoMetro');
-  const precoRolo=numeroFlexivel(($('pPreco')||{}).value), autoPm=comp>0&&precoRolo>0?Math.round(precoRolo/comp*100)/100:0;
-  if(infoPm)infoPm.textContent=autoPm>0?('Conta: rolo '+BRL(precoRolo)+' ÷ '+formatarQtd(comp,'m')+' = '+BRL(autoPm)+'/m'+(precoMetroManualForm?' · preço/metro MANUAL '+BRL(precoMetro)+' (não muda ao trocar o rolo)':' · automático')):'Preço/metro automático: informe preço do rolo e comprimento.';
-  if(btnRec)btnRec.style.display=precoMetroManualForm?'':'none';
-  const labEstoque = $('labelPEstoque'); if (labEstoque) labEstoque.textContent = ativo ? 'Estoque (metros)' : 'Estoque (unidades)';
-  const labPreco = $('labelPPreco'); if (labPreco) labPreco.textContent = ativo ? 'Preço do rolo inteiro (R$)' : 'Preço de venda (R$)';
-  const labCusto = $('labelPCusto'); if (labCusto) labCusto.textContent = ativo ? 'Custo do rolo (R$)' : 'Custo (R$)';
+  if (aviso) aviso.textContent = !ativa
+    ? 'Produto normal, por unidade. Para mostrar/vender por outra medida (metro, kg, g, litro, ml, cm, pacote ou caixa com várias unidades), escolha a medida e informe quanto vem na embalagem: o preço por medida aparece grande no catálogo.'
+    : 'Mostrando/vendendo por ' + nomeMedida(medida) + ': o preço principal no catálogo é ' + BRLMedida(precoMedida) + '/' + simb + ' e o estoque abaixo é em ' + simb + ' (1 ' + emb + ' de ' + formatarQtd(comp || 0, simb) + ' = ' + formatarQtd(comp || 0) + '). O preço de venda acima é o da ' + emb + ' inteira.' + (medidaFracionada(medida) ? ' Dá para vender fração, ex.: 0,5 ' + simb + '.' : ' Vende em quantidades inteiras de ' + simb + '.');
+  const infoPm = $('pPrecoMetroInfo'), btnRec = $('btnRecalcularPrecoMetro');
+  const precoEmb = numeroFlexivel(($('pPreco') || {}).value), autoPm = comp > 0 && precoEmb > 0 ? arredondarPrecoMedida(precoEmb / comp, medida) : 0;
+  const conv = CONVERSAO_MEDIDA[medida];
+  const convTxt = conv && precoMedida > 0 ? ' (= ' + BRLMedida(arredondarPrecoMedida(precoMedida * conv[1], conv[0])) + '/' + simboloMedida(conv[0]) + ')' : '';
+  if (infoPm) infoPm.textContent = autoPm > 0
+    ? ('Conta: ' + emb + ' ' + BRL(precoEmb) + ' ÷ ' + formatarQtd(comp, simb) + ' = ' + BRLMedida(autoPm) + '/' + simb + convTxt + (precoMetroManualForm ? ' · preço/' + simb + ' MANUAL ' + BRLMedida(precoMedida) + ' (não muda ao trocar a ' + emb + ')' : ' · automático'))
+    : 'Preço por ' + nomeMedida(medida) + ' automático: informe preço da ' + emb + ' e quantidade na embalagem.';
+  if (btnRec) { btnRec.style.display = precoMetroManualForm ? '' : 'none'; btnRec.textContent = '↩ Recalcular da ' + emb; }
+  const labEstoque = $('labelPEstoque');
+  if (labEstoque) labEstoque.textContent = ativa ? 'Estoque (' + simb + ')' : 'Estoque (unidades)';
+  const labPreco = $('labelPPreco'); if (labPreco) labPreco.textContent = ativa ? 'Preço da ' + emb + ' inteira (R$)' : 'Preço de venda (R$)';
+  const labCusto = $('labelPCusto'); if (labCusto) labCusto.textContent = ativa ? 'Custo da ' + emb + ' (R$)' : 'Custo (R$)';
 }
 function abrirFormProduto(id) {
   const u = usuarioAtual();
@@ -1222,10 +1390,12 @@ function abrirFormProduto(id) {
   $('pCategoria').value = p ? p.categoria : '';
   $('pPreco').value = p ? p.preco : '';
   if ($('pCusto')) $('pCusto').value = p ? (p.custo || '') : '';
+  if (p) normalizarProdutoMetro(p);
+  if ($('pMedidaPreco')) $('pMedidaPreco').value = p && medidaPrecoDe(p) ? medidaPrecoDe(p) : 'un';
   if ($('pVendePorMetro')) $('pVendePorMetro').checked = !!(p && (p.vendePorMetro || p.sugestaoMetro));
-  if ($('pComprimentoRolo')) $('pComprimentoRolo').value = p && comprimentoRoloDe(p) ? comprimentoRoloDe(p) : '';
-  precoMetroManualForm = !!(p && p.precoMetroManual);
-  if ($('pPrecoMetro')) $('pPrecoMetro').value = p && precoMetroDe(p) ? precoMetroDe(p) : '';
+  if ($('pComprimentoRolo')) $('pComprimentoRolo').value = p && quantidadeEmbalagemDe(p) ? quantidadeEmbalagemDe(p) : (p ? '' : 1);
+  precoMetroManualForm = !!(p && (p.precoMedidaManual || p.precoMetroManual));
+  if ($('pPrecoMetro')) $('pPrecoMetro').value = p && precoMedidaDe(p) ? precoMedidaDe(p) : '';
   /* já importado antes desta versão: custo atual vira custo da nota travado p/ conferência */
   if (p && !(numeroFlexivel(p.custoNota) > 0) && numeroFlexivel(p.custo) > 0 && (/^Importado NF-e/.test(p.descricao || '') || p.codigoFornecedor)) {
     p.custoNota = numeroFlexivel(p.custo);
@@ -1269,12 +1439,16 @@ function salvarProduto() {
   const nome = $('pNome').value.trim();
   const preco = parseFloat($('pPreco').value) || 0;
   if (!nome) return alert('Informe o nome do produto.');
-  const vendePorMetro = !!($('pVendePorMetro') && $('pVendePorMetro').checked);
-  const comprimentoRoloMetros = numeroFlexivel(($('pComprimentoRolo') || {}).value);
-  const precoMetro = numeroFlexivel(($('pPrecoMetro') || {}).value) || (vendePorMetro&&comprimentoRoloMetros>0&&preco>0?Math.round(preco/comprimentoRoloMetros*100)/100:0);
+  const medidaPreco = medidaForm();
+  const quantidadeEmbalagem = numeroFlexivel(($('pComprimentoRolo') || {}).value) || (medidaPreco === 'un' ? 1 : 0);
+  const vendePorMetro = medidaPreco === 'm';
+  const comprimentoRoloMetros = vendePorMetro ? quantidadeEmbalagem : 0;
+  const precoMedida = numeroFlexivel(($('pPrecoMetro') || {}).value) || (quantidadeEmbalagem > 0 && preco > 0 ? arredondarPrecoMedida(preco / quantidadeEmbalagem, medidaPreco) : 0);
+  const precoMetro = vendePorMetro ? precoMedida : 0;
+  const precoMedidaManual = precoMetroManualForm || Math.abs(precoMedida - (quantidadeEmbalagem > 0 && preco > 0 ? arredondarPrecoMedida(preco / quantidadeEmbalagem, medidaPreco) : 0)) > 0.00004;
   const custoForm = numeroFlexivel(($('pCusto') || {}).value);
-  if (vendePorMetro && !(comprimentoRoloMetros > 0)) return alert('Informe o comprimento do rolo em metros (ex.: 10 ou 25).');
-  if (vendePorMetro && !(precoMetro > 0)) return alert('Informe o preço do rolo: o preço por metro é calculado dividindo pelo comprimento.');
+  if (!(quantidadeEmbalagem > 0)) return alert(medidaPreco === 'm' ? 'Informe o comprimento do rolo em metros (ex.: 10 ou 25).' : 'Informe a quantidade na embalagem em ' + simboloMedida(medidaPreco) + ' (ex.: pacote 500 g = 500; garrafa 1 L = 1; caixa c/12 = 12).');
+  if (!(precoMedida > 0)) return alert('Informe o preço da embalagem: o preço por ' + nomeMedida(medidaPreco) + ' é calculado dividindo pela quantidade na embalagem.');
   const existente = produtoEditandoId ? u.produtos.find(x => x.id === produtoEditandoId) : null;
   const dados = {
     nome, tipo: $('pTipo').value, filamento: $('pFilamento').value,
@@ -1282,14 +1456,15 @@ function salvarProduto() {
     codigo: $('pCodigo').value.trim(), codigoAlternativo: (($('pCodigoAlternativo') || {}).value || '').trim(), categoria: $('pCategoria').value.trim() || detectarCategoria(nome),
     preco, custo: custoForm,
     margemPct: percentualSobreCusto(preco, custoForm) == null ? null : Math.round(percentualSobreCusto(preco, custoForm) * 10) / 10,
-    margemMetroPct: comprimentoRoloMetros > 0 && percentualSobreCusto(precoMetro, custoForm / comprimentoRoloMetros) != null ? Math.round(percentualSobreCusto(precoMetro, custoForm / comprimentoRoloMetros) * 10) / 10 : null,
+    margemMetroPct: vendePorMetro && quantidadeEmbalagem > 0 && percentualSobreCusto(precoMedida, custoForm / quantidadeEmbalagem) != null ? Math.round(percentualSobreCusto(precoMedida, custoForm / quantidadeEmbalagem) * 10) / 10 : null,
+    medidaPreco, quantidadeEmbalagem, precoMedida, precoMedidaManual, custoMedida: quantidadeEmbalagem > 0 ? custoForm / quantidadeEmbalagem : 0, margemMedidaPct: quantidadeEmbalagem > 0 && percentualSobreCusto(precoMedida, custoForm / quantidadeEmbalagem) != null ? Math.round(percentualSobreCusto(precoMedida, custoForm / quantidadeEmbalagem) * 10) / 10 : null,
     custoNota: existente ? Math.max(0, numeroFlexivel(existente.custoNota)) : 0,
     custoNotaFornecedor: existente ? (existente.custoNotaFornecedor || '') : '',
     custoNotaData: existente ? (existente.custoNotaData || '') : '',
     custoNotaNF: existente ? (existente.custoNotaNF || '') : '',
     custoManual: !!(existente && numeroFlexivel(existente.custoNota) > 0 && Math.abs(custoForm - numeroFlexivel(existente.custoNota)) > 0.004),
     custoOrigem: existente && numeroFlexivel(existente.custoNota) > 0 && Math.abs(custoForm - numeroFlexivel(existente.custoNota)) <= 0.004 ? 'nota' : 'manual',
-    vendePorMetro, sugestaoMetro: false, comprimentoRoloMetros, precoMetro, precoMetroManual: vendePorMetro&&(precoMetroManualForm||Math.abs(precoMetro-(comprimentoRoloMetros>0&&preco>0?Math.round(preco/comprimentoRoloMetros*100)/100:0))>0.004), custoMetro: comprimentoRoloMetros > 0 ? custoForm / comprimentoRoloMetros : 0, estoque: Math.max(0, vendePorMetro ? numeroFlexivel($('pEstoque').value) : parseInt($('pEstoque').value) || 0), estoqueMinimo: Math.max(0, numeroFlexivel(($('pEstoqueMinimo')||{}).value)), estoqueIdeal: Math.max(0, numeroFlexivel(($('pEstoqueIdeal')||{}).value)), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
+    vendePorMetro, sugestaoMetro: false, comprimentoRoloMetros, precoMetro, precoMetroManual: vendePorMetro && precoMedidaManual, custoMetro: vendePorMetro && quantidadeEmbalagem > 0 ? custoForm / quantidadeEmbalagem : 0, estoque: Math.max(0, medidaFracionada(medidaPreco) ? numeroFlexivel($('pEstoque').value) : parseInt($('pEstoque').value) || 0), estoqueMinimo: Math.max(0, numeroFlexivel(($('pEstoqueMinimo')||{}).value)), estoqueIdeal: Math.max(0, numeroFlexivel(($('pEstoqueIdeal')||{}).value)), unidadesPacote: medidaPreco === 'un' && quantidadeEmbalagem > 1 ? Math.round(quantidadeEmbalagem) : Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: medidaPreco === 'un' && quantidadeEmbalagem > 1 ? preco : (parseFloat(($('pPrecoPacote')||{}).value) || 0), custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
     marca: (($('pMarca') || {}).value || '').trim(), ncm: (($('pNcm') || {}).value || '').trim(),
     unidadeNota: (($('pUnidadeNota') || {}).value || '').trim(),
     codigoFornecedor: (($('pCodigoFornecedor') || {}).value || '').trim() || (existente ? (existente.codigoFornecedor || '') : ''),
@@ -1300,7 +1475,7 @@ function salvarProduto() {
   if (produtoEditandoId) {
     const p = existente;
     const estoqueAntes = p.estoque || 0;
-    Object.assign(p, dados);
+    Object.assign(p, dados); normalizarProdutoMetro(p);
     registrarMovimentacaoEstoque(u, p, (p.estoque || 0) - estoqueAntes, 'ajuste', 'Edição manual no cadastro do produto', 'cadastro/edição', null, estoqueAntes, p.estoque || 0);
   } else {
     const novo = novoProduto(dados);
@@ -1656,7 +1831,7 @@ function aplicarMargemImportados(el) {
   if (!isFinite(pct) || pct < 0) { if (el) el.innerHTML = '<div class="erro">Informe uma porcentagem válida (ex.: 40).</div>' + botoesNfeHTML(u), ligarBotoesNfe(el); return; }
   u.ajustes.margemRevenda = pct;
   const importados = u.produtos.filter(x => (x.descricao || '').startsWith('Importado NF-e'));
-  importados.forEach(x => { x.preco = precoSugerido(x.custo, pct); if ((x.unidadesPacote||1)>1) x.precoPacote = precoSugerido(x.custoPacote || x.custo*x.unidadesPacote, pct); if (ehProdutoMetro(x) && precoMetroDe(x) > 0) x.precoMetro = precoSugerido(custoMetroDe(x), pct); });
+  importados.forEach(x => { x.preco = precoSugerido(x.custo, pct); if ((x.unidadesPacote||1)>1) x.precoPacote = precoSugerido(x.custoPacote || x.custo*x.unidadesPacote, pct); if (ehProdutoMedida(x) && precoMedidaDe(x) > 0 && x.precoMedidaManual) { x.precoMedida = arredondarPrecoMedida(precoSugerido(custoMedidaDe(x), pct), medidaPrecoDe(x)); } if (ehProdutoMedida(x)) normalizarProdutoMetro(x); });
   salvarDB(); renderizarCatalogo();
   if (el) { el.innerHTML = `<div class="ok">Preço de venda recalculado em ${importados.length} produto(s) importados: custo + ${pct}% (arredondado p/ ,90). Para um valor diferente num produto, ajuste manual na lista abaixo ou no cadastro dele.</div>` + botoesNfeHTML(u); ligarBotoesNfe(el); }
 }
@@ -1664,7 +1839,7 @@ function aplicarPctProdutoNfe(id, pctValor, el) {
   const u = garantirNfe(usuarioAtual()); const prod = u.produtos.find(x => x.id === id); if (!prod) return;
   const pct = parseFloat(String(pctValor).replace(',', '.'));
   if (!isFinite(pct) || pct < 0) { alert('Informe uma porcentagem válida (ex.: 50 ou 30).'); return; }
-  prod.preco = precoSugerido(prod.custo, pct); if ((prod.unidadesPacote||1)>1) prod.precoPacote = precoSugerido(prod.custoPacote || prod.custo*prod.unidadesPacote, pct); if (ehProdutoMetro(prod) && precoMetroDe(prod) > 0) prod.precoMetro = precoSugerido(custoMetroDe(prod), pct); prod.margemPct = pct;
+  prod.preco = precoSugerido(prod.custo, pct); if ((prod.unidadesPacote||1)>1) prod.precoPacote = precoSugerido(prod.custoPacote || prod.custo*prod.unidadesPacote, pct); if (ehProdutoMedida(prod) && precoMedidaDe(prod) > 0 && prod.precoMedidaManual) { prod.precoMedida = arredondarPrecoMedida(precoSugerido(custoMedidaDe(prod), pct), medidaPrecoDe(prod)); } if (ehProdutoMedida(prod)) normalizarProdutoMetro(prod); prod.margemPct = pct;
   salvarDB(); renderizarCatalogo();
   if (el) { el.innerHTML = `<div class="ok">Preço de "${esc(prod.nome)}": custo un. ${BRL(prod.custo)} + ${pct}% = ${BRL(prod.preco)}/unidade. Só este produto mudou; o resto ficou como estava.</div>` + botoesNfeHTML(u); ligarBotoesNfe(el); }
 }
@@ -2323,6 +2498,7 @@ async function importarNfe(arquivos) {
             ex.margemMetroPct = percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) * 10) / 10;
             if (ehProdutoMetro(ex) || !(ex.estoque > 0)) { ex.vendePorMetro = true; ex.sugestaoMetro = false; }
             else ex.sugestaoMetro = true; /* estoque em rolos: nao muda semantica sem conferir */
+            normalizarProdutoMetro(ex);
           }
           if (it.codigoFornecedor) ex.codigoFornecedor = it.codigoFornecedor;
           somados++; continue;
@@ -2332,6 +2508,7 @@ async function importarNfe(arquivos) {
           ex.custoMetro = it.custo / rolo.comprimentoMetros;
           if (ehProdutoMetro(ex) || !(ex.estoque > 0)) { ex.vendePorMetro = true; ex.sugestaoMetro = false; }
           else ex.sugestaoMetro = true;
+          normalizarProdutoMetro(ex);
         }
         const qtdEntrada = rolo && !ehProdutoMetro(ex) ? Math.round(it.qtd) : qtd;
         /* preço atual do produto existente não muda sozinho: só muda se o preço da prévia foi editado à mão (diferente do sugerido) */
@@ -2377,6 +2554,7 @@ async function importarNfe(arquivos) {
     const unCad = roloCad ? 1 : Math.max(1, parseInt(($('unidadesNfe-' + b.dataset.nfe) || {}).value) || detectarUnidadesPacote(it.nome));
     $('pTipo').value = 'outro'; $('pEstoque').value = roloCad ? arredondarQtd(it.qtd * roloCad.comprimentoMetros) : Math.round(it.qtd) * unCad; const cp = $('precoNfe-' + b.dataset.nfe); $('pPreco').value = cp ? cp.value : precoSugerido(roloCad ? it.custo : custoUnitario(it.custo, unCad), margemRevenda(u));
     if ($('pCusto')) $('pCusto').value = it.custo;
+    if ($('pMedidaPreco')) $('pMedidaPreco').value = roloCad ? 'm' : 'un';
     if ($('pVendePorMetro')) $('pVendePorMetro').checked = !!roloCad;
     if ($('pComprimentoRolo')) $('pComprimentoRolo').value = roloCad ? roloCad.comprimentoMetros : '';
     if ($('pPrecoMetro')) $('pPrecoMetro').value = '';
@@ -2434,7 +2612,7 @@ function salvarCalculoComoProduto() {
 function renderizarRelatorio() {
   const u = usuarioAtual(); if (!u) return;
   const sel = $('vendaProduto');
-  sel.innerHTML = u.produtos.map(p => `<option value="${p.id}">${esc(p.nome)} — ${ehProdutoMetro(p) ? BRL(precoMetroDe(p)) + '/m' : BRL(p.preco)} (estoque ${estoqueTextoProduto(p)})</option>`).join('');
+  sel.innerHTML = u.produtos.map(p => `<option value="${p.id}">${esc(p.nome)} — ${ehMedidaExibicao(p) ? precoPrincipalTexto(p) : BRL(p.preco)} (estoque ${estoqueTextoProduto(p)})</option>`).join('');
   $('listaCanais').innerHTML = u.ajustes.canais.map(c => `<option value="${esc(c)}">`).join('');
   if (!$('relInicio').value) { const d = new Date(); $('relInicio').value = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); $('relFim').value = hojeISO(); }
   if (!$('vendaData').value) $('vendaData').value = hojeISO();
@@ -2527,21 +2705,21 @@ function registrarVenda() {
   const u = usuarioAtual();
   const p = u.produtos.find(x => x.id === $('vendaProduto').value);
   if (!p) return mostrarMsg($('msgVenda'), 'Cadastre um produto primeiro.', 'erro');
-  const qtd = ehProdutoMetro(p) ? arredondarQtd(numeroFlexivel($('vendaQtd').value)) : parseInt($('vendaQtd').value) || 0;
+  const qtd = ehMedidaFracionada(p) ? arredondarQtd(numeroFlexivel($('vendaQtd').value)) : parseInt($('vendaQtd').value) || 0;
   if (!(qtd > 0)) return mostrarMsg($('msgVenda'), 'Informe uma quantidade maior que zero.', 'erro');
-  if (ehProdutoMetro(p) && !(precoMetroDe(p) > 0)) return mostrarMsg($('msgVenda'), 'Falta definir o preço por metro em Editar.', 'erro');
+  if (ehProdutoMedida(p) && !(precoMedidaDe(p) > 0)) return mostrarMsg($('msgVenda'), 'Falta definir o preço por ' + nomeMedida(medidaPrecoDe(p)) + ' em Editar.', 'erro');
   if (qtd > arredondarQtd(p.estoque)) return mostrarMsg($('msgVenda'), 'Quantidade maior que o estoque (' + estoqueTextoProduto(p) + ').', 'erro');
   const canal = $('vendaCanal').value.trim() || 'Feira da Lua';
   const pagamento = (($('vendaPagamento') || {}).value || 'Pix').trim() || 'Pix';
   const dataVenda = $('vendaData').value || hojeISO();
   const vendaId = uid();
   alterarEstoque(u, p, -qtd, 'saida', 'Venda registrada', 'venda', vendaId);
-  const precoVendaRapida = ehProdutoMetro(p) ? precoMetroDe(p) : p.preco;
-  u.vendas.push({ id: vendaId, produtoId: p.id, nome: p.nome + (ehProdutoMetro(p) ? ' (' + formatarQtd(qtd, 'm') + ')' : ''), quantidade: qtd, precoUnit: precoVendaRapida, custoUnit: custoUnitarioEstoque(p), total: Math.round(precoVendaRapida * qtd * 100) / 100, canal, data: dataVenda, pagamento, recebido: pagamento !== 'Fiado',
+  const precoVendaRapida = ehProdutoMedida(p) ? precoMedidaDe(p) : p.preco;
+  u.vendas.push({ id: vendaId, produtoId: p.id, nome: p.nome + (ehProdutoMedida(p) ? ' (' + formatarQtd(qtd, simboloMedida(medidaPrecoDe(p))) + ')' : ''), quantidade: qtd, precoUnit: precoVendaRapida, custoUnit: ehProdutoMedida(p) ? custoMedidaDe(p) : custoUnitarioEstoque(p), medida: ehProdutoMedida(p) ? medidaPrecoDe(p) : undefined, total: Math.round(precoVendaRapida * qtd * 100) / 100, canal, data: dataVenda, pagamento, recebido: pagamento !== 'Fiado',
     fiadoVencimento: pagamento === 'Fiado' ? ((($('vendaFiadoVencimento') || {}).value || '').match(/^\d{4}-\d{2}-\d{2}$/) ? $('vendaFiadoVencimento').value : somarDiasISO(dataVenda, 30)) : null,
     pagamentosFiado: [], ...carimboOperador(u) });
   salvarDB(); renderizarRelatorio();
-  mostrarMsg($('msgVenda'), 'Venda registrada: ' + p.nome + ' × ' + formatarQtd(qtd, ehProdutoMetro(p) ? 'm' : '') + ' — ' + BRL(precoVendaRapida * qtd) + '.', 'ok');
+  mostrarMsg($('msgVenda'), 'Venda registrada: ' + p.nome + ' × ' + formatarQtd(qtd, ehProdutoMedida(p) ? simboloMedida(medidaPrecoDe(p)) : '') + ' — ' + BRL(precoVendaRapida * qtd) + '.', 'ok');
 }
 
 /* ---------- painel, clientes compradores, CSV, comprovante ----------
@@ -2621,8 +2799,8 @@ function linkComprovanteWhatsApp(v) {
 }
 function csvCelula(v) { return '"' + String(v ?? '').replace(/"/g, '""') + '"'; }
 function gerarCsvProdutos(u) {
-  const linhas = [['nome','categoria','codigo_barras','codigo_barras_pacote','marca','ncm','unidade_nota','estoque','estoque_minimo','estoque_ideal','custo_un','preco_un','unidades_pacote','preco_pacote','vende_por_metro','comprimento_rolo_m','preco_metro','custo_metro','fornecedor'].join(';')];
-  u.produtos.forEach(p => linhas.push([p.nome, p.categoria || '', p.codigo || '', p.codigoAlternativo || '', p.marca || '', p.ncm || '', p.unidadeNota || '', p.estoque || 0, estoqueMinimoDe(p), estoqueIdealDe(p), (p.custo || 0).toFixed(2).replace('.', ','), (p.preco || 0).toFixed(2).replace('.', ','), p.unidadesPacote || 1, (p.precoPacote || 0).toFixed(2).replace('.', ','), ehProdutoMetro(p) ? 'sim' : 'nao', comprimentoRoloDe(p) || '', precoMetroDe(p).toFixed(2).replace('.', ','), custoMetroDe(p).toFixed(4).replace('.', ','), p.fornecedor || ''].map(csvCelula).join(';')));
+  const linhas = [['nome','categoria','codigo_barras','codigo_barras_pacote','marca','ncm','unidade_nota','estoque','estoque_minimo','estoque_ideal','custo_un','preco_un','unidades_pacote','preco_pacote','vende_por_metro','comprimento_rolo_m','preco_metro','custo_metro','medida_preco','quantidade_embalagem','preco_medida','custo_medida','fornecedor'].join(';')];
+  u.produtos.forEach(p => linhas.push([p.nome, p.categoria || '', p.codigo || '', p.codigoAlternativo || '', p.marca || '', p.ncm || '', p.unidadeNota || '', p.estoque || 0, estoqueMinimoDe(p), estoqueIdealDe(p), (p.custo || 0).toFixed(2).replace('.', ','), (p.preco || 0).toFixed(2).replace('.', ','), p.unidadesPacote || 1, (p.precoPacote || 0).toFixed(2).replace('.', ','), ehProdutoMetro(p) ? 'sim' : 'nao', comprimentoRoloDe(p) || '', precoMetroDe(p).toFixed(2).replace('.', ','), custoMetroDe(p).toFixed(4).replace('.', ','), medidaPrecoDe(p), quantidadeEmbalagemDe(p) || '', precoMedidaDe(p).toFixed(4).replace('.', ','), custoMedidaDe(p).toFixed(4).replace('.', ','), p.fornecedor || ''].map(csvCelula).join(';')));
   return '\uFEFF' + linhas.join('\r\n');
 }
 function gerarCsvVendas(u) {
@@ -2671,15 +2849,17 @@ function criarOrcamento(dados) {
   for (const it of itensBrutos) {
     const p = u.produtos.find(x => x.id === it.produtoId);
     if (!p) return { erro: 'Um item do orçamento não está mais no catálogo.' };
-    let tipo = it.tipo || (ehProdutoMetro(p) ? 'metro' : 'unidade');
-    if ((tipo === 'metro' || tipo === 'rolo') && !ehProdutoMetro(p)) return { erro: '"' + p.nome + '" ainda não vende por metro: defina comprimento e preço por metro em Editar.' };
-    if (tipo === 'metro' && it.precoUnit == null && !(precoMetroDe(p) > 0)) return { erro: 'Falta definir o preço por metro de "' + p.nome + '" em Editar.' };
-    if (!['unidade', 'metro', 'rolo'].includes(tipo)) tipo = 'unidade';
-    const qtd = tipo === 'metro' ? arredondarQtd(numeroFlexivel(it.qtd)) : Math.max(1, parseInt(it.qtd) || 1);
+    let tipo = it.tipo || (ehProdutoMedida(p) ? (medidaPrecoDe(p) === 'm' ? 'metro' : 'medida') : 'unidade');
+    if ((tipo === 'metro' || tipo === 'rolo') && !ehProdutoMetro(p)) return { erro: '"' + p.nome + '" ainda não vende por metro: escolha a medida Metro em Editar.' };
+    if ((tipo === 'medida' || tipo === 'embalagem') && !ehProdutoMedida(p)) return { erro: '"' + p.nome + '" ainda não vende por medida: escolha a medida em Editar.' };
+    if ((tipo === 'metro' || tipo === 'medida') && it.precoUnit == null && !(precoMedidaDe(p) > 0)) return { erro: 'Falta definir o preço por ' + nomeMedida(medidaPrecoDe(p)) + ' de "' + p.nome + '" em Editar.' };
+    if (!['unidade', 'metro', 'rolo', 'medida', 'embalagem'].includes(tipo)) tipo = 'unidade';
+    const fracOrc = tipo === 'metro' || (tipo === 'medida' && medidaFracionada(medidaPrecoDe(p)));
+    const qtd = fracOrc ? arredondarQtd(numeroFlexivel(it.qtd)) : Math.max(1, parseInt(it.qtd) || 1);
     if (!(qtd > 0)) return { erro: 'Informe uma quantidade maior que zero.' };
-    const precoPadrao = tipo === 'metro' ? precoMetroDe(p) : (p.preco || 0);
+    const precoPadrao = (tipo === 'metro' || tipo === 'medida') ? precoMedidaDe(p) : (p.preco || 0);
     const precoUnit = it.precoUnit != null && it.precoUnit !== '' ? Math.max(0, numeroFlexivel(it.precoUnit)) : precoPadrao;
-    itens.push({ produtoId: p.id, nome: p.nome, tipo, qtd, precoUnit, total: Math.round(precoUnit * qtd * 100) / 100 });
+    itens.push({ produtoId: p.id, nome: p.nome, tipo, qtd, precoUnit, medida: (tipo === 'medida' || tipo === 'embalagem' || tipo === 'metro') ? medidaPrecoDe(p) : undefined, total: Math.round(precoUnit * qtd * 100) / 100 });
   }
   const telDigitos = String((dados.cliente && dados.cliente.telefone) || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
   if (telDigitos && ![10, 11].includes(telDigitos.length)) return { erro: 'Telefone inválido: use DDD + número (10 ou 11 dígitos) ou deixe em branco.' };
@@ -2697,7 +2877,7 @@ function criarOrcamento(dados) {
 }
 function textoOrcamento(o) {
   const linhas = ['Orçamento — NVPrint3D' + (o.cliente && o.cliente.nome ? ' para ' + o.cliente.nome : ''), 'Data: ' + formatarDataBR(o.criadoEm), ''];
-  (o.itens || []).forEach(it => linhas.push('• ' + it.nome + ' × ' + formatarQtd(it.qtd, it.tipo === 'metro' ? 'm' : it.tipo === 'rolo' ? 'rolo(s)' : '') + ' — ' + BRL(it.total)));
+  (o.itens || []).forEach(it => linhas.push('• ' + it.nome + ' × ' + formatarQtd(it.qtd, (it.tipo === 'metro' || it.tipo === 'medida') ? simboloMedida(it.medida || 'm') : it.tipo === 'rolo' ? 'rolo(s)' : it.tipo === 'embalagem' ? 'embalagem(ns)' : '') + ' — ' + BRL(it.total)));
   if (o.desconto) linhas.push('Desconto: − ' + BRL(o.desconto));
   linhas.push('Total: ' + BRL(totalOrcamento(o)));
   if (o.validoAte) linhas.push('Válido até ' + formatarDataBR(o.validoAte) + '.');
@@ -2713,7 +2893,7 @@ function orcamentoImpressaoHTML(o) {
   return `<div class="orcamento-impresso"><h1>Orçamento — NVPrint3D</h1>
     <p>Data: ${formatarDataBR(o.criadoEm)}${o.cliente && o.cliente.nome ? ' · Cliente: ' + esc(o.cliente.nome) : ''}${o.cliente && o.cliente.telefone ? ' · ' + esc(o.cliente.telefone) : ''}</p>
     <table><tr><th>Item</th><th>Qtd</th><th>Preço unit.</th><th>Total</th></tr>
-    ${(o.itens || []).map(it => `<tr><td>${esc(it.nome)}</td><td>${formatarQtd(it.qtd, it.tipo === 'metro' ? 'm' : it.tipo === 'rolo' ? 'rolo(s)' : '')}</td><td>${BRL(it.precoUnit)}${it.tipo === 'metro' ? '/m' : ''}</td><td>${BRL(it.total)}</td></tr>`).join('')}</table>
+    ${(o.itens || []).map(it => `<tr><td>${esc(it.nome)}</td><td>${formatarQtd(it.qtd, (it.tipo === 'metro' || it.tipo === 'medida') ? simboloMedida(it.medida || 'm') : it.tipo === 'rolo' ? 'rolo(s)' : it.tipo === 'embalagem' ? 'embalagem(ns)' : '')}</td><td>${BRLMedida(it.precoUnit)}${(it.tipo === 'metro' || it.tipo === 'medida') ? '/' + simboloMedida(it.medida || 'm') : ''}</td><td>${BRL(it.total)}</td></tr>`).join('')}</table>
     ${o.desconto ? `<p style="text-align:right">Desconto: − ${BRL(o.desconto)}</p>` : ''}
     <p class="total">Total: ${BRL(totalOrcamento(o))}</p>
     ${o.validoAte ? `<p>Válido até ${formatarDataBR(o.validoAte)}.</p>` : ''}
@@ -2725,7 +2905,7 @@ function gerarEtiquetasHTML(produtos, copias) {
   const etiquetas = [];
   (produtos || []).forEach(p => {
     for (let i = 0; i < n; i++)
-      etiquetas.push(ehRoloMetro(p) && precoMetroDe(p) > 0 ? `<div class="etiqueta"><div class="nome">${esc(p.nome)}</div><div class="preco">${BRL(precoMetroDe(p))}<span style="font-size:13px">/m</span></div><div class="codigo">rolo ${formatarQtd(comprimentoRoloDe(p), 'm')}: ${BRL(p.preco)}</div>${p.codigo ? `<div class="codigo">${esc(p.codigo)}</div>` : ''}</div>` : `<div class="etiqueta"><div class="nome">${esc(p.nome)}</div><div class="preco">${BRL(p.preco)}</div>${p.codigo ? `<div class="codigo">${esc(p.codigo)}</div>` : ''}</div>`);
+      etiquetas.push(ehMedidaExibicao(p) && precoMedidaDe(p) > 0 ? `<div class="etiqueta"><div class="nome">${esc(p.nome)}</div><div class="preco">${BRLMedida(precoMedidaDe(p))}<span style="font-size:13px">/${simboloMedida(medidaPrecoDe(p))}</span></div><div class="codigo">${nomeEmbalagemDe(p)} ${formatarQtd(quantidadeEmbalagemDe(p), simboloMedida(medidaPrecoDe(p)))}: ${BRL(p.preco)}${textoConversaoMedida(p) ? ' · ' + textoConversaoMedida(p) : ''}</div>${p.codigo ? `<div class="codigo">${esc(p.codigo)}</div>` : ''}</div>` : `<div class="etiqueta"><div class="nome">${esc(p.nome)}</div><div class="preco">${BRL(p.preco)}</div>${p.codigo ? `<div class="codigo">${esc(p.codigo)}</div>` : ''}</div>`);
   });
   return `<div class="etiquetas">${etiquetas.join('')}</div>`;
 }
@@ -2767,10 +2947,10 @@ function converterOrcamentoEmVenda(id) {
     const p = u.produtos.find(x => x.id === it.produtoId);
     if (!p) return { erro: 'Produto fora do catálogo: ' + it.nome + '. Não dá para converter.' };
     const precisa = unidadesDoItem(p, it);
-    if (precisa > arredondarQtd(p.estoque)) return { erro: 'Estoque insuficiente de "' + p.nome + '": orçamento pede ' + formatarQtd(precisa, ehProdutoMetro(p) ? 'm' : 'un.') + ', estoque tem ' + estoqueTextoProduto(p) + '.' };
+    if (precisa > arredondarQtd(p.estoque)) return { erro: 'Estoque insuficiente de "' + p.nome + '": orçamento pede ' + formatarQtd(precisa, simboloEstoque(p)) + ', estoque tem ' + estoqueTextoProduto(p) + '.' };
   }
   const vendasAntes = u.vendas.length;
-  u.carrinho = o.itens.map(it => ({ produtoId: it.produtoId, tipo: it.tipo || 'unidade', qtd: it.qtd, precoUnit: it.precoUnit }));
+  u.carrinho = o.itens.map(it => ({ produtoId: it.produtoId, tipo: it.tipo || 'unidade', qtd: it.qtd, precoUnit: it.precoUnit, medida: it.medida }));
   if ($('carrinhoDesconto')) $('carrinhoDesconto').value = o.desconto || '';
   if ($('carrinhoCanal')) $('carrinhoCanal').value = 'Orçamento';
   if ($('carrinhoData')) $('carrinhoData').value = hojeISO();
@@ -2797,7 +2977,7 @@ function atualizarSeletorOrcamento(u) {
   const anterior = sel.value;
   const ordenados = u.produtos.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
   sel.innerHTML = '<option value="">Selecione um produto…</option>' + ordenados
-    .map(p => `<option value="${esc(p.id)}">${esc(p.nome)} — ${ehProdutoMetro(p) ? BRL(precoMetroDe(p)) + '/m · rolo ' + BRL(p.preco) : BRL(p.preco)} (estoque ${estoqueTextoProduto(p)})</option>`).join('')
+    .map(p => `<option value="${esc(p.id)}">${esc(p.nome)} — ${ehMedidaExibicao(p) ? precoPrincipalTexto(p) + ' · ' + nomeEmbalagemDe(p) + ' ' + BRL(p.preco) : BRL(p.preco)} (estoque ${estoqueTextoProduto(p)})</option>`).join('')
     + (ordenados.length ? '' : '<option value="" disabled>Nenhum produto cadastrado — cadastre no catálogo</option>');
   sel.value = ordenados.some(p => p.id === anterior) ? anterior : '';
   atualizarTipoOrcamento(u);
@@ -2807,14 +2987,21 @@ function atualizarTipoOrcamento(u) {
   const sel = $('orcProduto'), tipo = $('orcTipo'); if (!sel || !tipo) return;
   const p = u.produtos.find(x => x.id === sel.value);
   const temMetro = ehProdutoMetro(p);
+  const temMedida = ehProdutoMedida(p);
   const op = v => tipo.querySelector ? tipo.querySelector('option[value="' + v + '"]') : null;
-  if (op('metro')) { op('metro').disabled = !temMetro; op('metro').textContent = temMetro ? 'Metro (' + BRL(precoMetroDe(p)) + '/m)' : 'Metro (rolo)'; }
+  if (op('metro')) { op('metro').disabled = !temMetro; op('metro').textContent = temMetro ? 'Metro (' + BRL(precoMedidaDe(p)) + '/m)' : 'Metro (rolo)'; }
   if (op('rolo')) { op('rolo').disabled = !temMetro; op('rolo').textContent = temMetro ? 'Rolo inteiro ' + formatarQtd(comprimentoRoloDe(p), 'm') : 'Rolo inteiro'; }
-  if (op('unidade')) op('unidade').disabled = temMetro;
+  if (op('medida')) { op('medida').disabled = !temMedida || temMetro; op('medida').textContent = temMedida && !temMetro ? 'Por ' + nomeMedida(medidaPrecoDe(p)) + ' (' + BRLMedida(precoMedidaDe(p)) + '/' + simboloMedida(medidaPrecoDe(p)) + ')' : 'Por medida'; }
+  if (op('embalagem')) { op('embalagem').disabled = !temMedida || temMetro; op('embalagem').textContent = temMedida && !temMetro ? 'Embalagem inteira ' + formatarQtd(quantidadeEmbalagemDe(p), simboloMedida(medidaPrecoDe(p))) : 'Embalagem inteira'; }
+  if (op('unidade')) op('unidade').disabled = temMedida && medidaPrecoDe(p) !== 'un';
   if (temMetro && !['metro', 'rolo'].includes(tipo.value)) tipo.value = 'metro';
-  if (!temMetro && ['metro', 'rolo'].includes(tipo.value)) tipo.value = 'unidade';
+  if (temMedida && !temMetro && !['medida', 'embalagem'].includes(tipo.value)) tipo.value = 'medida';
+  if (!temMedida && ['metro', 'rolo', 'medida', 'embalagem'].includes(tipo.value)) tipo.value = 'unidade';
   if (p && $('orcPreco') && document.activeElement !== $('orcPreco'))
-    $('orcPreco').value = tipo.value === 'metro' ? precoMetroDe(p) : (p.preco || '');
+    $('orcPreco').value = (tipo.value === 'metro' || tipo.value === 'medida') ? precoMedidaDe(p) : (p.preco || '');
+  const qtdEl = $('orcQtd');
+  const frac = tipo.value === 'metro' || (tipo.value === 'medida' && p && medidaFracionada(medidaPrecoDe(p)));
+  if (qtdEl) { qtdEl.step = frac ? '0.1' : '1'; qtdEl.min = frac ? '0.1' : '1'; }
 }
 function renderizarItensOrcamentoTemp() {
   const u = usuarioAtual();
@@ -2822,7 +3009,7 @@ function renderizarItensOrcamentoTemp() {
   el.innerHTML = orcItensTemp.length ? orcItensTemp.map((it, i) => {
     const p = u.produtos.find(x => x.id === it.produtoId);
     return `<div class="produto"><div class="info"><strong>${esc(p ? p.nome : it.nome || 'Produto')}</strong>
-      <div class="meta">${formatarQtd(it.qtd, it.tipo === 'metro' ? 'm' : it.tipo === 'rolo' ? 'rolo(s)' : '')} × ${BRL(it.precoUnit)}${it.tipo === 'metro' ? '/m' : ''}</div></div>
+      <div class="meta">${formatarQtd(it.qtd, (it.tipo === 'metro' || it.tipo === 'medida') ? simboloMedida(it.medida || 'm') : it.tipo === 'rolo' ? 'rolo(s)' : it.tipo === 'embalagem' ? 'embalagem(ns)' : '')} × ${BRLMedida(it.precoUnit)}${(it.tipo === 'metro' || it.tipo === 'medida') ? '/' + simboloMedida(it.medida || 'm') : ''}</div></div>
       <div class="preco">${BRL(it.precoUnit * it.qtd)}</div>
       <button class="btn sec peq" data-orc-remover-item="${i}">Remover</button></div>`;
   }).join('') : '<p class="sub">Nenhum item ainda. Escolha o produto acima e toque em Adicionar item.</p>';
@@ -2837,15 +3024,16 @@ function adicionarItemOrcamentoTemp() {
   const u = usuarioAtual(); if (!u) return;
   const p = u.produtos.find(x => x.id === $('orcProduto').value);
   if (!p) return mostrarMsg($('msgOrcamento'), 'Selecione um produto primeiro.', 'erro');
-  const tipo = (($('orcTipo') || {}).value) || (ehProdutoMetro(p) ? 'metro' : 'unidade');
-  if ((tipo === 'metro' || tipo === 'rolo') && !ehProdutoMetro(p)) return mostrarMsg($('msgOrcamento'), 'Este produto ainda não vende por metro: defina comprimento e preço por metro em Editar.', 'erro');
-  const qtd = tipo === 'metro' ? arredondarQtd(numeroFlexivel($('orcQtd').value)) : Math.max(1, parseInt($('orcQtd').value) || 1);
+  const tipo = (($('orcTipo') || {}).value) || (ehProdutoMedida(p) ? (medidaPrecoDe(p) === 'm' ? 'metro' : 'medida') : 'unidade');
+  if ((tipo === 'metro' || tipo === 'rolo') && !ehProdutoMetro(p)) return mostrarMsg($('msgOrcamento'), 'Este produto ainda não vende por metro: escolha a medida Metro em Editar.', 'erro');
+  if ((tipo === 'medida' || tipo === 'embalagem') && !ehProdutoMedida(p)) return mostrarMsg($('msgOrcamento'), 'Este produto ainda não vende por medida: escolha a medida em Editar.', 'erro');
+  const qtd = (tipo === 'metro' || (tipo === 'medida' && medidaFracionada(medidaPrecoDe(p)))) ? arredondarQtd(numeroFlexivel($('orcQtd').value)) : Math.max(1, parseInt($('orcQtd').value) || 1);
   if (!(qtd > 0)) return mostrarMsg($('msgOrcamento'), 'Informe uma quantidade maior que zero.', 'erro');
   const precoDigitado = String($('orcPreco').value || '').trim();
-  const precoUnit = precoDigitado ? Math.max(0, numeroFlexivel(precoDigitado)) : (tipo === 'metro' ? precoMetroDe(p) : (p.preco || 0));
+  const precoUnit = precoDigitado ? Math.max(0, numeroFlexivel(precoDigitado)) : ((tipo === 'metro' || tipo === 'medida') ? precoMedidaDe(p) : (p.preco || 0));
   const existente = orcItensTemp.find(it => it.produtoId === p.id && it.tipo === tipo && it.precoUnit === precoUnit);
   if (existente) existente.qtd = arredondarQtd(existente.qtd + qtd);
-  else orcItensTemp.push({ produtoId: p.id, nome: p.nome, tipo, qtd, precoUnit });
+  else orcItensTemp.push({ produtoId: p.id, nome: p.nome, tipo, qtd, precoUnit, medida: (tipo === 'medida' || tipo === 'embalagem' || tipo === 'metro') ? medidaPrecoDe(p) : undefined });
   mostrarMsg($('msgOrcamento'), '', '');
   renderizarItensOrcamentoTemp();
 }
@@ -2874,7 +3062,7 @@ function renderizarOrcamentos() {
     return `<div class="produto"><div class="info">
       <strong>${o.cliente && o.cliente.nome ? esc(o.cliente.nome) : 'Orçamento sem cliente'}</strong>
       <span class="badge ${st}">${ROTULO_STATUS_ORCAMENTO[st] || st}</span>
-      ${(o.itens || []).map(it => `<div class="meta">• ${esc(it.nome)} × ${formatarQtd(it.qtd, it.tipo === 'metro' ? 'm' : it.tipo === 'rolo' ? 'rolo(s)' : '')} — ${BRL(it.total)}</div>`).join('')}
+      ${(o.itens || []).map(it => `<div class="meta">• ${esc(it.nome)} × ${formatarQtd(it.qtd, (it.tipo === 'metro' || it.tipo === 'medida') ? simboloMedida(it.medida || 'm') : it.tipo === 'rolo' ? 'rolo(s)' : it.tipo === 'embalagem' ? 'embalagem(ns)' : '')} — ${BRL(it.total)}</div>`).join('')}
       ${o.desconto ? `<div class="meta">Desconto: − ${BRL(o.desconto)}</div>` : ''}
       <div class="meta">${formatarDataBR(o.criadoEm)} · válido até ${formatarDataBR(o.validoAte)}${o.cliente && o.cliente.telefone ? ' · ' + esc(o.cliente.telefone) : ''}${o.observacao ? ' · ' + esc(o.observacao) : ''}</div>
       </div>
@@ -3262,7 +3450,7 @@ function registrarMovimentacaoEstoque(u, p, delta, tipo, motivo, origem, refId, 
     tipo: ROTULO_MOVIMENTO[tipo] ? tipo : 'ajuste',
     delta, antes: antes != null ? antes : (p.estoque || 0) - delta,
     depois: depois != null ? depois : (p.estoque || 0),
-    unidadeEstoque: ehProdutoMetro(p) ? 'm' : 'un.', motivo: String(motivo || '').slice(0, 200), origem: String(origem || '').slice(0, 80), refId: refId || null,
+    unidadeEstoque: simboloEstoque(p), motivo: String(motivo || '').slice(0, 200), origem: String(origem || '').slice(0, 80), refId: refId || null,
     ...carimboOperador(u)
   };
   movimentacoesDe(u).push(mov);
@@ -3270,7 +3458,7 @@ function registrarMovimentacaoEstoque(u, p, delta, tipo, motivo, origem, refId, 
 }
 function alterarEstoque(u, p, delta, tipo, motivo, origem, refId) {
   if (!u || !p) return { erro: 'Produto não encontrado.' };
-  delta = ehProdutoMetro(p) ? arredondarQtd(numeroFlexivel(delta)) : parseInt(delta) || 0;
+  delta = ehMedidaFracionada(p) ? arredondarQtd(numeroFlexivel(delta)) : parseInt(delta) || 0;
   if (!delta) return { antes: p.estoque || 0, depois: p.estoque || 0, movimento: null };
   const antes = p.estoque || 0;
   const depois = arredondarQtd(antes + delta);
@@ -3285,7 +3473,7 @@ function aplicarAjusteEstoque(dados) {
   const p = u.produtos.find(x => x.id === dados.produtoId);
   if (!p) return { erro: 'Selecione um produto.' };
   const tipo = ROTULO_MOVIMENTO[dados.tipo] ? dados.tipo : 'ajuste';
-  const qtd = ehProdutoMetro(p) ? arredondarQtd(numeroFlexivel(dados.quantidade)) : parseInt(dados.quantidade);
+  const qtd = ehMedidaFracionada(p) ? arredondarQtd(numeroFlexivel(dados.quantidade)) : parseInt(dados.quantidade);
   if (!isFinite(qtd) || qtd === 0) return { erro: 'Informe uma quantidade diferente de zero.' };
   let delta;
   if (tipo === 'entrada' || tipo === 'devolucao') {
@@ -3408,11 +3596,11 @@ function sugestaoReposicao(u, hoje) {
     const sugerida = arredondarQtd(Math.max(0, alvo - estoque));
     if (!sugerida) return;
     if (!(ideal > 0 || minimo > 0 || giro30 > 0)) return;
-    const unTxt = ehProdutoMetro(p) ? 'm' : 'un.';
+    const unTxt = simboloEstoque(p);
     const base = ideal > 0 ? 'estoque ideal ' + formatarQtd(ideal, unTxt) : (giro30 >= minimo && giro30 > 0 ? 'giro de 30 dias: ' + formatarQtd(giro30, unTxt) : 'estoque mínimo ' + formatarQtd(minimo, unTxt));
     lista.push({
       produtoId: p.id, nome: p.nome, fornecedor: (p.fornecedor || '').trim() || 'Sem fornecedor',
-      estoque, minimo, ideal, giro30, alvo, sugerida, base, unidadeEstoque: ehProdutoMetro(p) ? 'm' : 'un.',
+      estoque, minimo, ideal, giro30, alvo, sugerida, base, unidadeEstoque: simboloEstoque(p),
       custoUnit: custoUnitarioEstoque(p), custoEstimado: Math.round(custoUnitarioEstoque(p) * sugerida * 100) / 100
     });
   });
@@ -3523,11 +3711,11 @@ function atualizarPreviaAjuste() {
   const p = u.produtos.find(x => x.id === (($('ajusteProduto') || {}).value || ''));
   if (!p) { el.textContent = 'Selecione o produto e a quantidade para ver antes → depois.'; return; }
   const tipo = ($('ajusteTipo') || {}).value || 'entrada';
-  const qtd = ehProdutoMetro(p) ? numeroFlexivel(($('ajusteQtd') || {}).value) : parseInt(($('ajusteQtd') || {}).value);
+  const qtd = ehMedidaFracionada(p) ? numeroFlexivel(($('ajusteQtd') || {}).value) : parseInt(($('ajusteQtd') || {}).value);
   if (!isFinite(qtd) || qtd === 0) { el.textContent = p.nome + ': estoque atual ' + estoqueTextoProduto(p) + '. Informe a quantidade.'; return; }
   const delta = (tipo === 'saida' || tipo === 'perda') ? -Math.abs(qtd) : (tipo === 'ajuste' ? qtd : Math.abs(qtd));
   const depois = arredondarQtd((p.estoque || 0) + delta);
-  el.innerHTML = '<strong>Prévia:</strong> ' + esc(p.nome) + ' — ' + estoqueTextoProduto(p) + ' → ' + formatarQtd(depois, ehProdutoMetro(p) ? 'm' : 'un.') +
+  el.innerHTML = '<strong>Prévia:</strong> ' + esc(p.nome) + ' — ' + estoqueTextoProduto(p) + ' → ' + formatarQtd(depois, simboloEstoque(p)) +
     (depois < 0 ? ' <span class="estoque-baixo">⚠ ficaria negativo: o app vai recusar.</span>' : '');
 }
 function renderizarHistorico() {
@@ -3948,7 +4136,7 @@ function ligarEventosFase1() {
     if (r.erro) return mostrarMsg($('msgAjusteEstoque'), r.erro, 'erro');
     if ($('ajusteMotivo')) $('ajusteMotivo').value = '';
     renderizarEstoque(); renderizarCatalogo();
-    mostrarMsg($('msgAjusteEstoque'), '✅ Estoque de ' + r.produto.nome + ': ' + formatarQtd(r.antes) + ' → ' + formatarQtd(r.depois, ehProdutoMetro(r.produto) ? 'm' : 'un.') + '. Registrado no histórico.', 'ok');
+    mostrarMsg($('msgAjusteEstoque'), '✅ Estoque de ' + r.produto.nome + ': ' + formatarQtd(r.antes) + ' → ' + formatarQtd(r.depois, simboloEstoque(r.produto)) + '. Registrado no histórico.', 'ok');
   };
   ligar('historicoBusca', 'input', renderizarHistorico);
   ligar('historicoTipo', 'change', renderizarHistorico);
@@ -4485,11 +4673,11 @@ function ligarEventos() {
   $('btnCancelarProduto').onclick = () => { mostrarAba('catalogo'); renderizarCatalogo(); };
   $('btnSalvarProduto').onclick = salvarProduto;
   $('pTipo').onchange = () => { $('campos3d').style.display = $('pTipo').value === '3d' ? '' : 'none'; };
-  ['pVendePorMetro', 'pComprimentoRolo', 'pPrecoMetro', 'pCusto'].forEach(id => {
+  ['pVendePorMetro', 'pMedidaPreco', 'pComprimentoRolo', 'pPrecoMetro', 'pCusto'].forEach(id => {
     const el = $(id); if (el) { el.addEventListener('input', atualizarCamposMetroForm); el.addEventListener('change', atualizarCamposMetroForm); }
   });
   [['pPreco', 'preco'], ['pCusto', 'custo'], ['pPercentualCusto', 'percentual'],
-   ['pPrecoMetro', 'precoMetro'], ['pPercentualMetro', 'percentualMetro'], ['pComprimentoRolo', 'comprimento']
+   ['pPrecoMetro', 'precoMedida'], ['pPercentualMetro', 'percentualMedida'], ['pComprimentoRolo', 'comprimento'], ['pMedidaPreco', 'medida']
   ].forEach(([id, origem]) => {
     const el = $(id); if (el) el.addEventListener('input', () => sincronizarPercentualForm(origem));
   });
@@ -4525,6 +4713,8 @@ function ligarEventos() {
   const bAddCarrinho = $('btnAdicionarCarrinho');
   const selCarrinho = $('carrinhoProduto');
   if (selCarrinho) selCarrinho.addEventListener('change', () => atualizarTipoCarrinho());
+  const selTipoCarrinho = $('carrinhoTipo');
+  if (selTipoCarrinho) selTipoCarrinho.addEventListener('change', () => atualizarTipoCarrinho());
   if (bAddCarrinho) bAddCarrinho.onclick = () => {
     if (!$('carrinhoProduto').value) return mostrarMsg($('msgCarrinho'), 'Selecione um produto primeiro (toque na lista “Selecione um produto…”).', 'erro');
     const erro = adicionarAoCarrinho($('carrinhoProduto').value, $('carrinhoTipo').value, $('carrinhoQtd').value);
@@ -4571,8 +4761,8 @@ function ligarEventos() {
   };
   $('driveAuto').onchange = () => { const u = usuarioAtual(); garantirDrive(u).auto = $('driveAuto').checked; salvarDB(); atualizarStatusDrive(); };
   const bOrcAdd = $('btnOrcAdicionarItem'); if (bOrcAdd) bOrcAdd.onclick = adicionarItemOrcamentoTemp;
-  const selOrc = $('orcProduto');
-  if (selOrc) selOrc.addEventListener('change', () => atualizarTipoOrcamento());
+  const selOrcBind = $('orcProduto');
+  if (selOrcBind) selOrcBind.addEventListener('change', () => atualizarTipoOrcamento());
   const tipoOrc = $('orcTipo'); if (tipoOrc) tipoOrc.addEventListener('change', () => atualizarTipoOrcamento());
   const inpOrcDesc = $('orcDesconto'); if (inpOrcDesc) inpOrcDesc.addEventListener('input', renderizarItensOrcamentoTemp);
   const bOrcSalvar = $('btnSalvarOrcamento'); if (bOrcSalvar) bOrcSalvar.onclick = salvarOrcamentoDaTela;
