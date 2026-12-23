@@ -18,6 +18,7 @@
   <button class="sair escondido" id="btnSair">Sair</button>
 </header>
 
+<div id="avisoEspaco" class="aviso" style="display:none;margin:10px"></div>
 <main id="app">
   <!-- TELA DE LOGIN -->
   <section id="telaLogin">
@@ -333,13 +334,14 @@
             <div><label for="pComprimentoRolo">Comprimento do rolo (metros)</label>
             <input id="pComprimentoRolo" type="number" min="0" step="0.1" placeholder="Ex.: 10 ou 25"></div>
             <div><label for="pPrecoMetro">Preço de venda por metro (R$/m)</label>
-            <input id="pPrecoMetro" type="number" min="0" step="0.01" placeholder="Ex.: 12,90"></div>
+            <input id="pPrecoMetro" type="number" min="0" step="0.01" placeholder="Automático: rolo ÷ metros"></div>
           </div>
           <div class="grid2">
             <div><label for="pPercentualMetro">% sobre o custo/metro</label>
             <input id="pPercentualMetro" type="text" inputmode="decimal" placeholder="Ex.: 100 = dobro do custo/metro"></div>
             <div><p class="sub" id="pMargemMetroTexto" style="margin-top:22px">Margem do metro sobre o preço/metro: —</p></div>
           </div>
+          <p class="sub" id="pPrecoMetroInfo">Preço/metro automático: preço do rolo ÷ comprimento.</p><button type="button" class="btn sec peq" id="btnRecalcularPrecoMetro" style="display:none">↩ Recalcular do rolo</button>
           <p class="sub" id="pCustoMetroTexto">Custo por metro: — (vem do custo do rolo ÷ comprimento)</p>
         </div>
         <div class="grid2">
@@ -553,10 +555,13 @@
         <h2>Imagens dos produtos</h2>
         <p class="sub" id="qtdImagensAutomaticas">—</p>
         <p class="sub">A busca <strong>não roda sozinha</strong> e foto por nome nunca entra sem você conferir: o botão abaixo procura candidatas (código de barras exato = confiável; nome = ilustrativa) e você aplica uma a uma. Toque numa foto do catálogo para ver maior.</p>
-        <p class="sub"><strong>📁 Pasta de imagens (recomendado):</strong> junte as fotos numa pasta e nomeie cada arquivo pelo <strong>código de barras</strong> do produto (ex.: <code>7891234567890.jpg</code>) ou pelo <strong>nome do produto</strong> (ex.: <code>caneta cis azul.jpg</code>). O app casa arquivo ↔ produto e mostra a <strong>prévia para você confirmar</strong> — nada entra sozinho, só produto sem foto (ou só com foto da internet) recebe, e foto tirada por você nunca é trocada. As imagens são redimensionadas no aparelho antes de salvar. No PC dá para escolher a pasta inteira; no celular, escolha os arquivos. <strong>Pasta oficial:</strong> <code>M:\NVPrint3D\Fotos-Produtos\entrada</code> — jogue as fotos lá com qualquer nome e avise o Muse, que compara, renomeia pelo código de barras e deixa em <code>prontas</code> para você selecionar aqui.</p>
+        <p class="sub"><strong>📦 ZIP de imagens da Reval (recomendado):</strong> logado no site da Reval com a conta da loja, adicione as imagens dos produtos e baixe em <strong>Painel do Cliente &gt; Download de imagem</strong>. O ZIP vem com os arquivos nomeados pelo <strong>código Reval</strong>, que é o mesmo código do item na nota fiscal — selecione o ZIP aqui, sem descompactar: o app casa cada foto com o produto, mostra a <strong>prévia para você confirmar</strong> e só aplica o que estiver marcado. Nada entra sozinho e foto tirada por você nunca é trocada.</p>
+        <p class="sub"><strong>📁 Pasta de imagens:</strong> junte as fotos numa pasta e nomeie cada arquivo pelo <strong>código de barras</strong> do produto (ex.: <code>7891234567890.jpg</code>), pelo <strong>código do fornecedor</strong> (ex.: <code>069973.jpg</code>) ou pelo <strong>nome do produto</strong> (ex.: <code>caneta cis azul.jpg</code>). Mesma prévia de confirmação. As imagens são redimensionadas no aparelho antes de salvar. No PC dá para escolher a pasta inteira; no celular, escolha os arquivos. <strong>Pasta oficial:</strong> <code>M:\NVPrint3D\Fotos-Produtos\entrada</code> — jogue as fotos lá com qualquer nome e avise o Muse, que compara, renomeia pelo código de barras e deixa em <code>prontas</code> para você selecionar aqui.</p>
         <div class="linha" style="flex-wrap:wrap;gap:8px">
-          <button class="btn" id="btnPastaImagens">📁 Escolher pasta de imagens</button>
+          <button class="btn" id="btnZipImagens">📦 Importar ZIP de imagens (Reval)</button>
+          <button class="btn sec" id="btnPastaImagens">📁 Escolher pasta de imagens</button>
           <button class="btn sec" id="btnArquivosImagens">🖼 Escolher arquivos de imagens</button>
+          <input type="file" id="inputZipImagens" accept=".zip,application/zip" class="escondido">
           <input type="file" id="inputPastaImagens" accept="image/*" webkitdirectory multiple class="escondido">
           <input type="file" id="inputArquivosImagens" accept="image/*" multiple class="escondido">
         </div>
@@ -582,6 +587,11 @@
         </div>
         <p class="sub">O arquivo é a cópia fora do Google: baixe 1x por mês e guarde no PC/pen drive.</p>
         <div id="msgBackup"></div>
+          <h3>Espaço neste aparelho</h3>
+          <p class="sub" id="infoEspaco">Medindo espaço…</p>
+          <button class="btn sec" id="btnLiberarEspaco">🧹 Liberar espaço neste aparelho</button>
+          <p class="sub">Apaga só cache do app e backup de conflito local. Nunca apaga produtos, vendas ou dados sincronizados no Drive.</p>
+          <div id="msgEspaco"></div>
         <div id="listaBackupsDrive" style="margin-top:10px"></div>
       </div>
 

@@ -1,7 +1,7 @@
 /* Service worker: app abre offline e atualiza sozinho ao sair/entrar.
    Versão nova assume na hora (skipWaiting + clients.claim); a página
    recarrega uma vez ao trocar de controlador (ver app.js). */
-const CACHE = 'nvprint3d-comercial-v37';
+const CACHE = 'nvprint3d-comercial-v38';
 const ARQUIVOS = ['./', './index.html', './styles.css', './app.js', './drive-sync.js', './manifest.json', './icon.svg', './sobre.html', './privacidade.html', './termos.html', './manual.html'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
@@ -18,7 +18,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   const codigo = url.origin === self.location.origin && /\.(html|js|css)$/.test(url.pathname);
   e.respondWith(fetch(e.request, codigo ? { cache: 'no-cache' } : undefined).then(r => {
-    if (r && r.ok && url.origin === self.location.origin) {
+    if (r && r.ok && url.origin === self.location.origin && ARQUIVOS.some(a=>url.pathname.endsWith(a.replace('./','/'))||url.pathname.endsWith('/'))) {
       const copia = r.clone();
       caches.open(CACHE).then(c => c.put(e.request, copia)).catch(() => {});
     }

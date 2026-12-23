@@ -65,7 +65,8 @@ function custoMetroDe(p) {
   if (comp > 0 && numeroFlexivel(p.custo) > 0) return numeroFlexivel(p.custo) / comp;
   return Math.max(0, numeroFlexivel(p.custoMetro));
 }
-function precoMetroDe(p) { return Math.max(0, numeroFlexivel(p && p.precoMetro)); }
+function precoMetroAutomaticoDe(p) { const c=comprimentoRoloDe(p); return c>0&&numeroFlexivel(p&&p.preco)>0?Math.round(numeroFlexivel(p.preco)/c*100)/100:0; }
+function precoMetroDe(p) { if(!p)return 0; const salvo=Math.max(0,numeroFlexivel(p.precoMetro)); if(p.precoMetroManual&&salvo>0)return salvo; const auto=precoMetroAutomaticoDe(p); return auto>0?auto:salvo; }
 /* ---------- % sobre o custo (markup) x margem sobre o preço ----------
    % sobre o custo = ((preço/custo)-1)x100: quanto foi jogado em cima do custo.
    Margem sobre o preço = ((preço-custo)/preço)x100: quanto sobra de cada venda.
@@ -75,7 +76,7 @@ function precoMetroDe(p) { return Math.max(0, numeroFlexivel(p && p.precoMetro))
    nota nova, o preço de venda NÃO muda sozinho, só a % exibida muda. */
 function percentualSobreCusto(preco, custo) {
   const p = numeroFlexivel(preco), c = numeroFlexivel(custo);
-  return c > 0 ? ((p / c) - 1) * 100 : null;
+  return c > 0 && p > 0 ? ((p / c) - 1) * 100 : null;
 }
 function margemSobrePreco(preco, custo) {
   const p = numeroFlexivel(preco), c = numeroFlexivel(custo);
@@ -99,6 +100,7 @@ function normalizarProdutoMetro(p) {
   p.vendePorMetro = !!p.vendePorMetro;
   p.sugestaoMetro = !!p.sugestaoMetro;
   p.comprimentoRoloMetros = comprimentoRoloDe(p);
+  if (p.precoMetroManual == null) p.precoMetroManual = numeroFlexivel(p.precoMetro) > 0 && Math.abs(numeroFlexivel(p.precoMetro)-precoMetroAutomaticoDe(p))>0.004;
   p.precoMetro = precoMetroDe(p);
   p.custoMetro = custoMetroDe(p);
   if (ehProdutoMetro(p)) p.estoque = arredondarQtd(Math.max(0, numeroFlexivel(p.estoque)));
@@ -113,6 +115,7 @@ function aplicarSugestaoMetro(p) {
   let mudou = false;
   if (!p.sugestaoMetro) { p.sugestaoMetro = true; mudou = true; }
   if (!comprimentoRoloDe(p)) { p.comprimentoRoloMetros = det.comprimentoMetros; mudou = true; }
+  if (!p.precoMetroManual) { const pm=precoMetroDe(p); if (Math.abs(numeroFlexivel(p.precoMetro)-pm)>0.004){p.precoMetro=pm;mudou=true;} }
   const cm = custoMetroDe(p);
   if (Math.abs(numeroFlexivel(p.custoMetro) - cm) > 0.000001) { p.custoMetro = cm; mudou = true; }
   return mudou;
@@ -152,7 +155,7 @@ const AJUDAS = {
   percentualCusto: ['% sobre o custo', 'É a % jogada em cima do custo para formar o preço, só deste produto. Ex.: custo R$ 5,29 e preço R$ 14,72 = 178,3% sobre o custo. Digitou a % (ou o custo), o preço recalcula; digitou o preço, a % recalcula. Não confundir com a margem sobre o preço de venda (nesse exemplo, 64,1%): a margem é quanto sobra de cada R$ 100 vendidos. Se o custo mudar numa nota nova, o preço não muda sozinho — só a % exibida muda; para mudar o preço, edite a % aqui.'],
   custoNota: ['Custo da nota 🔒', 'Valor que veio na NF-e mais nova, travado para conferência: ninguém altera sem querer. Para corrigir o custo usado, toque em “Destravar para alterar manualmente”, edite o custo e salve — o app guarda que foi manual e mostra a diferença para a nota. “Voltar ao custo da nota” desfaz. Nota nova atualiza o custo da nota; se o custo estiver manual, o usado não é sobrescrito e a divergência aparece aqui.'],
   percentualMetro: ['% sobre o custo/metro', 'A mesma % jogada, mas do metro cortado: preço por metro comparado ao custo por metro (custo do rolo ÷ comprimento). Digitou a %, o preço por metro recalcula; digitou o preço por metro, a % recalcula. O preço do rolo inteiro tem a % dele, separada.'],
-  precoMetro: ['Preço por metro', 'Quanto vocês cobram por 1 metro cortado. É vocês que definem; o app não inventa esse preço.'],
+  precoMetro: ['Preço por metro', 'Calculado sozinho: preço do rolo ÷ comprimento (rolo de R$ 149,80 com 10 m = R$ 14,98/m; 25 m divide por 25). Pode editar: vira manual e não muda ao trocar o preço do rolo. “Recalcular do rolo” volta ao automático.'],
   custoMetro: ['Custo por metro', 'Calculado sozinho: custo do rolo ÷ comprimento. Serve para saber a margem do metro vendido.'],
   estoqueProduto: ['Estoque', 'Quantidade disponível. Produto normal é em unidades; rolo com “Vende por metro” é em metros (1 rolo de 10 m = 10).'],
   estoqueMinimo: ['Estoque mínimo', 'Quando o estoque chegar nesse número, o produto aparece no aviso “Repor”. Zero desliga o aviso.'],
@@ -190,7 +193,7 @@ const AJUDAS = {
   canaisVenda: ['Canais de venda', 'Feiras e lugares onde vocês vendem, um por linha. Aparecem na hora de vender.'],
   operadores: ['Operadores', 'Marco e Flávia na mesma conta Google, sem senha nova. Cada aparelho guarda quem está usando, para saber quem vendeu.'],
   importarNfe: ['Importar nota fiscal', 'XML da NF-e é o certo: código de barras, custo e duplicatas exatos. PDF/DANFE é reserva e pede conferência.'],
-  imagensProdutos: ['Imagens dos produtos', 'Busca foto só pelo código de barras exato, com prévia para confirmar, ou pela pasta de imagens. Nada entra sozinho.'],
+  imagensProdutos: ['Imagens dos produtos', 'Melhor fonte: ZIP oficial de imagens da Reval (logado no site dela, Painel do Cliente > Download de imagem) — o app casa pelo código Reval da nota, mostra prévia e só aplica com sua confirmação. Também aceita pasta/arquivos nomeados pelo código de barras e busca por EAN exato nas bases abertas (cobertura baixa em papelaria). Nada entra sozinho e foto sua nunca é trocada.'],
   backup: ['Backup', 'Foto diária dos dados na pasta “NVPrint3D Backup” do Drive, últimos 30 dias, sem sobrescrever. Dá para restaurar e baixar arquivo mensal.'],
   servidorDrive: ['Servidor / Google Drive', 'Onde os dados sincronizam entre celular e PC. Deixe no Google Drive da conta mnvteste.'],
   statusSalvamento: ['Status de salvamento', 'Mostra se já salvou no Drive ou se está aguardando envio. Toque para sincronizar na hora.'],
@@ -244,7 +247,7 @@ function instalarAjudaContextual() {
     btnSalvarOrcamento: 'salvarOrcamento', btnAdicionarConta: 'novaConta', btnSalvarCaixa: 'fechamentoCaixa',
     btnAdicionarSangria: 'sangria', btnSalvarPrecos3d: 'precosBase3d', btnCalcular: 'calculadora3d',
     btnGerarRelatorio: 'gerarRelatorio', btnRegistrarVenda: 'registrarVenda', btnSalvarAjustes: 'canaisVenda',
-    btnAdicionarOperador: 'operadores', btnImportarNfe: 'importarNfe', btnPastaImagens: 'imagensProdutos',
+    btnAdicionarOperador: 'operadores', btnImportarNfe: 'importarNfe', btnPastaImagens: 'imagensProdutos', btnZipImagens: 'imagensProdutos',
     btnAtivarPastaBackup: 'backup', btnDriveConectar: 'servidorDrive', statusSalvamento: 'statusSalvamento',
     btnOperadorTopo: 'operadorTopo', buscaTexto: 'buscarProduto'
   };
@@ -305,16 +308,46 @@ function carregarDB() {
   try { return JSON.parse(localStorage.getItem(DB_KEY)) || { usuarios: [], donoId: null, linkPagamento: '' }; }
   catch (e) { return { usuarios: [], donoId: null, linkPagamento: '' }; }
 }
+let salvamentoLocalFalhou=false;
+function ehErroQuota(e){return !!e&&(e.name==='QuotaExceededError'||e.code===22||e.code===1014);}
+function chavesLocalStorage(){const ks=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k)ks.push(k);}if(!ks.length)Object.keys(localStorage).forEach(k=>ks.push(k));}catch(e){}return ks;}
+function limparBackupsConflitoLocais(){let n=0;chavesLocalStorage().filter(k=>k.startsWith('nvprint3d_conflito_backup_')).forEach(k=>{try{localStorage.removeItem(k);n++;}catch(e){}});return n;}
 function salvarDB() {
-  localStorage.setItem(DB_KEY, JSON.stringify(db));
   const u = (typeof usuarioAtual === 'function') ? usuarioAtual() : null;
-  if (u && u.drive && u.drive.auto && !window.__nvAplicandoRemoto) {
-    u.drive.dirty = true; u.drive.localUpdatedAt = new Date().toISOString();
-    localStorage.setItem(DB_KEY, JSON.stringify(db));
-    if (window.NVDrive) NVDrive.agendarAuto();
-    atualizarStatusDrive();
+  if (u && u.drive && u.drive.auto && !window.__nvAplicandoRemoto) { u.drive.dirty = true; u.drive.localUpdatedAt = new Date().toISOString(); }
+  const texto=JSON.stringify(db); let ok=true;
+  try{localStorage.setItem(DB_KEY,texto);}catch(e){
+    if(ehErroQuota(e)){limparBackupsConflitoLocais();try{localStorage.setItem(DB_KEY,texto);}catch(e2){ok=false;}}
+    else ok=false;
   }
+  salvamentoLocalFalhou=!ok;
+  if(!ok&&typeof mostrarAvisoEspaco==='function')mostrarAvisoEspaco();
+  if (u && u.drive && u.drive.auto && !window.__nvAplicandoRemoto) { if (window.NVDrive) NVDrive.agendarAuto(); atualizarStatusDrive(); }
   if (typeof atualizarStatusSalvamento === 'function') atualizarStatusSalvamento();
+  return ok;
+}
+function medirEspacoLocal(){
+  let total=0,conflito=0;try{chavesLocalStorage().forEach(k=>{const b=(k.length+(localStorage.getItem(k)||'').length)*2;total+=b;if(k.startsWith('nvprint3d_conflito_backup_'))conflito+=b;});}catch(e){}
+  let fotos=0;try{(db.usuarios||[]).forEach(u=>(u.produtos||[]).forEach(p=>(p.fotos||[]).forEach(f=>{if(typeof f==='string'&&f.startsWith('data:'))fotos+=f.length*2;})));}catch(e){}
+  return {totalBytes:total,conflitoBytes:conflito,fotosBytes:fotos,dbBytes:(()=>{try{return (localStorage.getItem(DB_KEY)||'').length*2;}catch(e){return 0;}})()};
+}
+async function liberarEspacoAparelho(){
+  const conflitos=limparBackupsConflitoLocais(); let cachesApagados=0;
+  try{if(typeof caches!=='undefined'){const ks=await caches.keys();for(const k of ks){if(await caches.delete(k))cachesApagados++;}}}catch(e){}
+  return {conflitos,cachesApagados};
+}
+function mostrarAvisoEspaco(){
+  try{const el=document.getElementById('avisoEspaco');if(el){el.style.display='';el.innerHTML='⚠ <strong>Memória cheia neste aparelho:</strong> a alteração ficou na tela e será enviada ao Drive, mas não coube na cópia local. Vá em <strong>Ajustes &gt; Espaço neste aparelho &gt; Liberar espaço</strong> (apaga só cache e backup de conflito, nunca seus produtos/vendas) e não feche o app antes de sincronizar.';}}catch(e){}
+}
+async function liberarEspacoAparelhoUI(){
+  if(!confirm('Liberar espaço neste aparelho? Apaga só o cache do app e backup(s) de conflito local. Produtos, vendas e dados do Drive NÃO são apagados.'))return;
+  const r=await liberarEspacoAparelho(); const ok=salvarDB();
+  const el=$('msgEspaco'); if(el)el.innerHTML='<div class="ok">✅ Espaço liberado: '+r.cachesApagados+' cache(s) e '+r.conflitos+' backup(s) de conflito apagados. Seus dados continuam aqui e no Drive.'+(ok?' Cópia local salva.':' Ainda não coube a cópia local: sincronize com o Drive e libere espaço do celular.')+'</div>';
+  atualizarCardEspaco();
+}
+function atualizarCardEspaco(){
+  const el=$('infoEspaco'); if(!el)return; const m=medirEspacoLocal(); const mb=b=>(b/1048576).toFixed(2).replace('.',',')+' MB';
+  el.textContent='Cópia local dos dados: '+mb(m.dbBytes)+' · fotos dentro dela: '+mb(m.fotosBytes)+' · backup de conflito: '+mb(m.conflitoBytes)+' · total do app neste aparelho: '+mb(m.totalBytes)+'. O catálogo mostra 40 produtos por vez para não travar o celular; fotos novas são reduzidas para até 800px.';
 }
 let db = carregarDB();
 let sessao = null; // { usuarioId }
@@ -356,7 +389,7 @@ function novoUsuario(nome, email, senhaHash, papel) {
 function novoProduto(d) {
   return { id: uid(), nome: d.nome || '', tipo: d.tipo || '3d', filamento: d.filamento || 'PLA', peso: +d.peso || 0, tempo: +d.tempo || 0, codigo: d.codigo || '', codigoAlternativo: d.codigoAlternativo || '', categoria: d.categoria || '', preco: +d.preco || 0, custo: +d.custo || 0, estoque: +d.estoque || 0, estoqueMinimo: d.estoqueMinimo != null ? Math.max(0, parseInt(d.estoqueMinimo) || 0) : 0, estoqueIdeal: d.estoqueIdeal != null ? Math.max(0, parseInt(d.estoqueIdeal) || 0) : 0, unidadesPacote: Math.max(1, parseInt(d.unidadesPacote) || 1), custoPacote: +d.custoPacote || 0, precoPacote: +d.precoPacote || 0, margemPct: d.margemPct != null ? d.margemPct : null, margemMetroPct: d.margemMetroPct != null ? d.margemMetroPct : null,
     custoNota: Math.max(0, numeroFlexivel(d.custoNota)), custoNotaFornecedor: d.custoNotaFornecedor || '', custoNotaData: d.custoNotaData || '', custoNotaNF: d.custoNotaNF || '',
-    custoManual: !!d.custoManual, custoOrigem: d.custoOrigem || (numeroFlexivel(d.custoNota) > 0 && !d.custoManual ? 'nota' : 'manual'), fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', marca: d.marca || '', ncm: d.ncm || '', cest: d.cest || '', cfop: d.cfop || '', unidadeNota: d.unidadeNota || '', observacaoNota: d.observacaoNota || '', descricao: d.descricao || '', fotos: d.fotos || [], vendePorMetro: !!d.vendePorMetro, sugestaoMetro: !!d.sugestaoMetro, comprimentoRoloMetros: Math.max(0, numeroFlexivel(d.comprimentoRoloMetros)), precoMetro: Math.max(0, numeroFlexivel(d.precoMetro)), custoMetro: Math.max(0, numeroFlexivel(d.custoMetro)) };
+    custoManual: !!d.custoManual, custoOrigem: d.custoOrigem || (numeroFlexivel(d.custoNota) > 0 && !d.custoManual ? 'nota' : 'manual'), fornecedor: d.fornecedor || '', codigoFornecedor: d.codigoFornecedor || '', marca: d.marca || '', ncm: d.ncm || '', cest: d.cest || '', cfop: d.cfop || '', unidadeNota: d.unidadeNota || '', observacaoNota: d.observacaoNota || '', descricao: d.descricao || '', fotos: d.fotos || [], vendePorMetro: !!d.vendePorMetro, sugestaoMetro: !!d.sugestaoMetro, comprimentoRoloMetros: Math.max(0, numeroFlexivel(d.comprimentoRoloMetros)), precoMetro: Math.max(0, numeroFlexivel(d.precoMetro)), precoMetroManual: d.precoMetroManual != null ? !!d.precoMetroManual : numeroFlexivel(d.precoMetro)>0, custoMetro: Math.max(0, numeroFlexivel(d.custoMetro)) };
 }
 
 /* ---------- autenticação ---------- */
@@ -558,11 +591,11 @@ function aplicarPrecoSelecionados() {
       if (!(p.custo > 0)) { semCusto++; return; }
       p.preco = Math.round(p.custo * (1 + pct / 100) * 100) / 100;
       if ((p.unidadesPacote || 1) > 1) p.precoPacote = Math.round(p.preco * p.unidadesPacote * 100) / 100;
-      if (ehProdutoMetro(p)) p.precoMetro = Math.round(custoMetroDe(p) * (1 + pct / 100) * 100) / 100;
+      if (ehProdutoMetro(p) && p.precoMetroManual) p.precoMetro = Math.round(custoMetroDe(p) * (1 + pct / 100) * 100) / 100; else if (ehProdutoMetro(p)) p.precoMetro = precoMetroDe(p);
     } else {
       p.preco = Math.round((p.preco || 0) * (1 + pct / 100) * 100) / 100;
       if (p.precoPacote > 0) p.precoPacote = Math.round(p.precoPacote * (1 + pct / 100) * 100) / 100;
-      if (ehProdutoMetro(p) && precoMetroDe(p) > 0) p.precoMetro = Math.round(precoMetroDe(p) * (1 + pct / 100) * 100) / 100;
+      if (ehProdutoMetro(p) && p.precoMetroManual && precoMetroDe(p) > 0) p.precoMetro = Math.round(precoMetroDe(p) * (1 + pct / 100) * 100) / 100; else if (ehProdutoMetro(p)) p.precoMetro = precoMetroDe(p);
     }
   });
   marcados.forEach(p => { p.margemPct = percentualSobreCusto(p.preco, p.custo) == null ? null : Math.round(percentualSobreCusto(p.preco, p.custo) * 10) / 10; if (ehProdutoMetro(p)) p.margemMetroPct = percentualSobreCusto(precoMetroDe(p), custoMetroDe(p)) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(p), custoMetroDe(p)) * 10) / 10; });
@@ -625,7 +658,7 @@ function fecharImagemGrande() {
 }
 function imgAmpliavel(p) {
   const f = fotoPrincipal(p);
-  return f ? `<img src="${urlFotoSegura(f)}" alt="" class="img-ampliavel" data-ampliar="${esc(p.nome)}" title="Toque para ver maior">`
+  return f ? `<img loading="lazy" decoding="async" src="${urlFotoSegura(f)}" alt="" class="img-ampliavel" data-ampliar="${esc(p.nome)}" title="Toque para ver maior">`
            : '<div style="width:76px;height:76px;background:#eee;border-radius:8px"></div>';
 }
 /* Estoque mínimo: alerta antes de faltar. Sem o campo, mínimo é 0. */
@@ -665,6 +698,8 @@ function converterPacotesAutomatico(u) {
   });
   return converteu;
 }
+let catalogoLimite=40,catalogoAssinatura='';
+const CATALOGO_PAGINA=40;
 function renderizarCatalogo() {
   const u = usuarioAtual(); if (!u) return;
   /* SEM busca automática de imagem: a v21 aplicava foto ilustrativa por
@@ -727,6 +762,9 @@ function renderizarCatalogo() {
     (filtroTipoCatalogo === 'todos' || (filtroTipoCatalogo === '3d' ? p.tipo === '3d' : p.tipo !== '3d')) &&
     (!filtroCategoriaCatalogo || p.categoria === filtroCategoriaCatalogo) &&
     (!termo || (p.nome + ' ' + p.categoria + ' ' + (p.marca || '') + ' ' + (p.ncm || '') + ' ' + (p.descricao || '') + ' ' + (p.codigo || '') + ' ' + (p.codigoAlternativo || '') + ' ' + (p.codigoFornecedor || '')).toLowerCase().includes(termo)));
+  const assinatura=[termo,filtroTipoCatalogo,filtroCategoriaCatalogo,filtroReporCatalogo?'repor':''].join('|');
+  if(assinatura!==catalogoAssinatura){catalogoAssinatura=assinatura;catalogoLimite=CATALOGO_PAGINA;}
+  const listaVisivel=lista.slice(0,catalogoLimite);
   const chkTodos = $('selecionarTodosProdutos');
   if (chkTodos) {
     chkTodos.checked = lista.length > 0 && lista.every(p => produtosSelecionados.has(p.id));
@@ -738,14 +776,14 @@ function renderizarCatalogo() {
   }
   const el = $('listaProdutos');
   if (!lista.length) { el.innerHTML = '<p class="sub">Nenhum produto neste filtro. Toque em “+ Novo produto” ou troque o filtro acima.</p>'; return; }
-  el.innerHTML = lista.map(p => `
+  el.innerHTML = listaVisivel.map(p => `
     <div class="produto">
       <input type="checkbox" data-selecionar="${p.id}" ${produtosSelecionados.has(p.id)?'checked':''} style="width:22px;height:22px;align-self:center" title="Marcar produto">
       ${imgAmpliavel(p)}
       <div class="info">
         <strong>${esc(p.nome)}</strong> ${p.fotos && p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
         <div class="preco">${BRL(p.preco)}${ehProdutoMetro(p) ? ' <span class="meta">/ rolo de ' + formatarQtd(comprimentoRoloDe(p), 'm') + '</span>' : (p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>
-        ${ehProdutoMetro(p) ? `<div class="meta"><strong>${precoMetroDe(p) > 0 ? BRL(precoMetroDe(p)) + ' / metro' : '⚠ falta definir o preço por metro em Editar'}</strong> · custo ${BRL(custoMetroDe(p))}/m · custo do rolo ${BRL(p.custo)}</div>` : p.sugestaoMetro ? `<div class="meta">🧻 Rolo de ${formatarQtd(comprimentoRoloDe(p), 'm')} · custo ${BRL(custoMetroDe(p))}/m · <strong>toque em Editar e defina o preço por metro</strong></div>` : ''}
+        ${ehProdutoMetro(p) ? `<div class="meta"><strong>${precoMetroDe(p) > 0 ? BRL(precoMetroDe(p)) + ' / metro' : '⚠ falta definir o preço por metro em Editar'}</strong> · custo ${BRL(custoMetroDe(p))}/m · custo do rolo ${BRL(p.custo)}</div>` : p.sugestaoMetro ? `<div class="meta">🧻 Rolo de ${formatarQtd(comprimentoRoloDe(p), 'm')} · custo ${BRL(custoMetroDe(p))}/m · <strong>${precoMetroDe(p)>0?BRL(precoMetroDe(p))+' / metro (preço do rolo ÷ '+formatarQtd(comprimentoRoloDe(p),'m')+')':'defina o preço do rolo'}</strong> · toque em Editar para ativar</div>` : ''}
         ${numeroFlexivel(p.custo) > 0 && numeroFlexivel(p.preco) > 0 ? `<div class="meta">custo ${BRL(p.custo)} · +${formatarPercentual(percentualSobreCusto(p.preco, p.custo))} sobre o custo${ehProdutoMetro(p) && precoMetroDe(p) > 0 && custoMetroDe(p) > 0 ? ' · metro +' + formatarPercentual(percentualSobreCusto(precoMetroDe(p), custoMetroDe(p))) : ''}</div>` : ''}
         ${(p.unidadesPacote||1)>1?`<div class="meta">Pacote c/${p.unidadesPacote}: ${p.precoPacote?BRL(p.precoPacote):'—'} · custo un. ${BRL(p.custo)} · custo pacote ${BRL(p.custoPacote||p.custo*p.unidadesPacote)}</div>`:''}
         <div class="meta">${esc(p.categoria || '')}${p.marca ? ' · ' + esc(p.marca) : ''}${p.codigo ? ' · cód. barras ' + esc(p.codigo) : ''}${p.codigoAlternativo ? ' · pacote ' + esc(p.codigoAlternativo) : ''} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${estoqueTextoProduto(p)}${precisaRepor(p) ? ' ⚠ repor (mín. ' + formatarQtd(estoqueMinimoDe(p), ehProdutoMetro(p) ? 'm' : 'un.') + ')' : ''}${estoqueIdealDe(p) ? ' · ideal ' + formatarQtd(estoqueIdealDe(p), ehProdutoMetro(p) ? 'm' : 'un.') : ''}${(p.unidadesPacote||1)>1?' (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
@@ -757,7 +795,8 @@ function renderizarCatalogo() {
         ${produtoTemFotoAutomatica(p) ? `<button class="btn sec peq" data-remover-foto-auto="${p.id}">Remover foto da internet</button>${botaoAjuda('removerFotoInternet')}` : ''}
         <button class="btn peq perigo" data-excluir="${p.id}">Excluir</button>${botaoAjuda('excluirProduto')}
       </div>
-    </div>`).join('');
+    </div>`).join('') + (lista.length>listaVisivel.length?`<div class="card" style="text-align:center"><p class="sub">Mostrando ${listaVisivel.length} de ${lista.length} produtos (leve para o celular).</p><button class="btn" id="btnMostrarMaisCatalogo">Mostrar mais ${Math.min(CATALOGO_PAGINA,lista.length-listaVisivel.length)}</button></div>`:`<p class="sub" style="text-align:center">Mostrando ${listaVisivel.length} de ${lista.length} produtos.</p>`);
+  const btnMais=$('btnMostrarMaisCatalogo'); if(btnMais)btnMais.onclick=()=>{catalogoLimite+=CATALOGO_PAGINA;renderizarCatalogo();};
   el.querySelectorAll('[data-selecionar]').forEach(c => c.onchange = () => {
     if (c.checked) produtosSelecionados.add(c.dataset.selecionar); else produtosSelecionados.delete(c.dataset.selecionar);
     const q = $('qtdSelecionados'); if (q) q.textContent = produtosSelecionados.size;
@@ -1047,15 +1086,22 @@ function finalizarVendaCarrinho() {
    - custo zero/vazio: não quebra nem inventa preço.
    No metro: digitou a % do metro recalcula o preço/metro; preço/metro,
    custo ou comprimento mudando só recalculam a % do metro exibida. */
+let precoMetroManualForm=false;
+function recalcularPrecoMetroForm(){precoMetroManualForm=false;sincronizarPercentualMetroForm('recalcular');atualizarCamposMetroForm();}
 function sincronizarPercentualMetroForm(origem) {
   const comp = numeroFlexivel(($('pComprimentoRolo') || {}).value);
   const custoRolo = numeroFlexivel(($('pCusto') || {}).value);
   const custoMetro = comp > 0 ? custoRolo / comp : 0;
   const precoMetroEl = $('pPrecoMetro'), pctMetroEl = $('pPercentualMetro');
+  if (origem === 'precoMetro') precoMetroManualForm = numeroFlexivel(precoMetroEl && precoMetroEl.value) > 0;
+  if (origem !== 'precoMetro' && origem !== 'percentualMetro' && !precoMetroManualForm && precoMetroEl) {
+    const precoRolo=numeroFlexivel(($('pPreco')||{}).value);
+    precoMetroEl.value = comp>0&&precoRolo>0 ? (Math.round(precoRolo/comp*100)/100).toFixed(2) : '';
+  }
   if (origem === 'percentualMetro') {
     const txt = pctMetroEl ? String(pctMetroEl.value).trim() : '';
     if (custoMetro > 0 && percentualDigitadoValido(txt) && numeroFlexivel(txt) >= -100 && precoMetroEl) {
-      precoMetroEl.value = precoPorPercentualCusto(custoMetro, numeroFlexivel(txt)).toFixed(2);
+      precoMetroEl.value = precoPorPercentualCusto(custoMetro, numeroFlexivel(txt)).toFixed(2); precoMetroManualForm=true;
     }
   } else if (pctMetroEl) {
     const pct = percentualSobreCusto(numeroFlexivel(precoMetroEl && precoMetroEl.value), custoMetro);
@@ -1148,6 +1194,10 @@ function atualizarCamposMetroForm() {
   if (aviso) aviso.textContent = ativo
     ? 'Vendendo por metro: estoque abaixo é em METROS (1 rolo de ' + formatarQtd(comp || 0, 'm') + ' = ' + formatarQtd(comp || 0) + '). O preço de venda acima é o do rolo inteiro.'
     : 'Marque para vender cortado por metro (0,5 m, 1,25 m…). O preço acima continua sendo o do rolo inteiro; o estoque passa a ser contado em metros.';
+  const infoPm=$('pPrecoMetroInfo'), btnRec=$('btnRecalcularPrecoMetro');
+  const precoRolo=numeroFlexivel(($('pPreco')||{}).value), autoPm=comp>0&&precoRolo>0?Math.round(precoRolo/comp*100)/100:0;
+  if(infoPm)infoPm.textContent=autoPm>0?('Conta: rolo '+BRL(precoRolo)+' ÷ '+formatarQtd(comp,'m')+' = '+BRL(autoPm)+'/m'+(precoMetroManualForm?' · preço/metro MANUAL '+BRL(precoMetro)+' (não muda ao trocar o rolo)':' · automático')):'Preço/metro automático: informe preço do rolo e comprimento.';
+  if(btnRec)btnRec.style.display=precoMetroManualForm?'':'none';
   const labEstoque = $('labelPEstoque'); if (labEstoque) labEstoque.textContent = ativo ? 'Estoque (metros)' : 'Estoque (unidades)';
   const labPreco = $('labelPPreco'); if (labPreco) labPreco.textContent = ativo ? 'Preço do rolo inteiro (R$)' : 'Preço de venda (R$)';
   const labCusto = $('labelPCusto'); if (labCusto) labCusto.textContent = ativo ? 'Custo do rolo (R$)' : 'Custo (R$)';
@@ -1170,6 +1220,7 @@ function abrirFormProduto(id) {
   if ($('pCusto')) $('pCusto').value = p ? (p.custo || '') : '';
   if ($('pVendePorMetro')) $('pVendePorMetro').checked = !!(p && (p.vendePorMetro || p.sugestaoMetro));
   if ($('pComprimentoRolo')) $('pComprimentoRolo').value = p && comprimentoRoloDe(p) ? comprimentoRoloDe(p) : '';
+  precoMetroManualForm = !!(p && p.precoMetroManual);
   if ($('pPrecoMetro')) $('pPrecoMetro').value = p && precoMetroDe(p) ? precoMetroDe(p) : '';
   /* já importado antes desta versão: custo atual vira custo da nota travado p/ conferência */
   if (p && !(numeroFlexivel(p.custoNota) > 0) && numeroFlexivel(p.custo) > 0 && (/^Importado NF-e/.test(p.descricao || '') || p.codigoFornecedor)) {
@@ -1202,7 +1253,7 @@ function renderizarGaleriaForm() {
   const g = $('galeriaProduto');
   g.innerHTML = fotosTemporarias.map((f, i) => `
     <div class="foto ${i === 0 ? 'principal' : ''}">
-      <img src="${urlFotoSegura(f)}" alt="Foto ${i + 1}" class="img-ampliavel" data-ampliar="Foto ${i + 1}" title="Toque para ver maior">
+      <img loading="lazy" decoding="async" src="${urlFotoSegura(f)}" alt="Foto ${i + 1}" class="img-ampliavel" data-ampliar="Foto ${i + 1}" title="Toque para ver maior">
       <button class="x" data-remover-foto="${i}" title="Remover">×</button>
       <button class="estrela" data-principal-foto="${i}" title="Tornar principal">${i === 0 ? '★' : '☆'}</button>
     </div>`).join('');
@@ -1216,10 +1267,10 @@ function salvarProduto() {
   if (!nome) return alert('Informe o nome do produto.');
   const vendePorMetro = !!($('pVendePorMetro') && $('pVendePorMetro').checked);
   const comprimentoRoloMetros = numeroFlexivel(($('pComprimentoRolo') || {}).value);
-  const precoMetro = numeroFlexivel(($('pPrecoMetro') || {}).value);
+  const precoMetro = numeroFlexivel(($('pPrecoMetro') || {}).value) || (vendePorMetro&&comprimentoRoloMetros>0&&preco>0?Math.round(preco/comprimentoRoloMetros*100)/100:0);
   const custoForm = numeroFlexivel(($('pCusto') || {}).value);
   if (vendePorMetro && !(comprimentoRoloMetros > 0)) return alert('Informe o comprimento do rolo em metros (ex.: 10 ou 25).');
-  if (vendePorMetro && !(precoMetro > 0)) return alert('Defina o preço de venda por metro (R$/m). O app não inventa esse preço.');
+  if (vendePorMetro && !(precoMetro > 0)) return alert('Informe o preço do rolo: o preço por metro é calculado dividindo pelo comprimento.');
   const existente = produtoEditandoId ? u.produtos.find(x => x.id === produtoEditandoId) : null;
   const dados = {
     nome, tipo: $('pTipo').value, filamento: $('pFilamento').value,
@@ -1234,7 +1285,7 @@ function salvarProduto() {
     custoNotaNF: existente ? (existente.custoNotaNF || '') : '',
     custoManual: !!(existente && numeroFlexivel(existente.custoNota) > 0 && Math.abs(custoForm - numeroFlexivel(existente.custoNota)) > 0.004),
     custoOrigem: existente && numeroFlexivel(existente.custoNota) > 0 && Math.abs(custoForm - numeroFlexivel(existente.custoNota)) <= 0.004 ? 'nota' : 'manual',
-    vendePorMetro, sugestaoMetro: false, comprimentoRoloMetros, precoMetro, custoMetro: comprimentoRoloMetros > 0 ? custoForm / comprimentoRoloMetros : 0, estoque: Math.max(0, vendePorMetro ? numeroFlexivel($('pEstoque').value) : parseInt($('pEstoque').value) || 0), estoqueMinimo: Math.max(0, numeroFlexivel(($('pEstoqueMinimo')||{}).value)), estoqueIdeal: Math.max(0, numeroFlexivel(($('pEstoqueIdeal')||{}).value)), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
+    vendePorMetro, sugestaoMetro: false, comprimentoRoloMetros, precoMetro, precoMetroManual: vendePorMetro&&(precoMetroManualForm||Math.abs(precoMetro-(comprimentoRoloMetros>0&&preco>0?Math.round(preco/comprimentoRoloMetros*100)/100:0))>0.004), custoMetro: comprimentoRoloMetros > 0 ? custoForm / comprimentoRoloMetros : 0, estoque: Math.max(0, vendePorMetro ? numeroFlexivel($('pEstoque').value) : parseInt($('pEstoque').value) || 0), estoqueMinimo: Math.max(0, numeroFlexivel(($('pEstoqueMinimo')||{}).value)), estoqueIdeal: Math.max(0, numeroFlexivel(($('pEstoqueIdeal')||{}).value)), unidadesPacote: Math.max(1, parseInt(($('pUnidadesPacote')||{}).value) || 1), precoPacote: parseFloat(($('pPrecoPacote')||{}).value) || 0, custoPacote: existente ? (existente.custoPacote || 0) : 0, fornecedor: $('pFornecedor').value.trim(),
     marca: (($('pMarca') || {}).value || '').trim(), ncm: (($('pNcm') || {}).value || '').trim(),
     unidadeNota: (($('pUnidadeNota') || {}).value || '').trim(),
     codigoFornecedor: (($('pCodigoFornecedor') || {}).value || '').trim() || (existente ? (existente.codigoFornecedor || '') : ''),
@@ -1257,7 +1308,7 @@ function salvarProduto() {
 async function adicionarFotos(arquivos) {
   const u = usuarioAtual();
   for (const arq of [...arquivos]) {
-    const dataUrl = await reduzirImagem(arq, 900);
+    const dataUrl = await reduzirImagem(arq, 800);
     if (dataUrl) fotosTemporarias.push(dataUrl);
   }
   renderizarGaleriaForm();
@@ -1270,10 +1321,10 @@ function reduzirImagem(arquivo, maxLado) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(img.width * escala); canvas.height = Math.round(img.height * escala);
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      res(canvas.toDataURL('image/jpeg', 0.82));
+      res(canvas.toDataURL('image/jpeg', 0.78));
     };
     img.onerror = () => res(null);
-    img.src = URL.createObjectURL(arquivo);
+    const urlTmp=URL.createObjectURL(arquivo); img.onloadend=()=>{try{URL.revokeObjectURL(urlTmp);}catch(e){}}; img.src=urlTmp;
   });
 }
 
@@ -1317,7 +1368,7 @@ async function buscarPorFoto(arquivo) {
   resultados.sort((a, b) => b.sim - a.sim);
   el.innerHTML = '<h2>Resultados da busca por foto</h2>' + resultados.slice(0, 5).map(r => `
     <div class="produto">
-      ${fotoPrincipal(r.p) ? `<img src="${urlFotoSegura(fotoPrincipal(r.p))}" alt="">` : ''}
+      ${fotoPrincipal(r.p) ? `<img loading="lazy" decoding="async" src="${urlFotoSegura(fotoPrincipal(r.p))}" alt="">` : ''}
       <div class="info"><strong>${esc(r.p.nome)}</strong>
         <div class="preco">${BRL(r.p.preco)}</div>
         <div class="meta">Similaridade: ${r.sim}% · Estoque: ${r.p.estoque} · ${esc(r.p.categoria || '')}</div>
@@ -1346,7 +1397,7 @@ async function identificarPelaFoto(arquivo) {
     return;
   }
   const nomeBase = (arquivo.name || '').replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
-  const dataUrl = await reduzirImagem(arquivo, 900);
+  const dataUrl = await reduzirImagem(arquivo, 800);
   abrirFormProduto(null);
   if (nomeBase) $('pNome').value = nomeBase;
   if (codigo) $('pCodigo').value = codigo;
@@ -1752,7 +1803,7 @@ function htmlRevisaoImagens(comEan, soNome, semNada, semImagemNomes) {
   const linha = pr => `<div class="produto"><div class="info"><strong>${esc(pr.nome)}</strong>
       <div class="meta">${pr.candidatas[0].tipo === 'ean' ? '✅ Código de barras exato — confira e aplique' : '⚠ Só busca por nome (ilustrativa) — só use se for MESMO este produto'}</div>
       <div class="linha" style="flex-wrap:wrap;gap:8px;margin-top:6px">${pr.candidatas.map((c, ci) => `
-        <span style="text-align:center"><img src="${urlFotoSegura(c.url)}" alt="" class="img-ampliavel" data-ampliar="${esc(pr.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br>
+        <span style="text-align:center"><img loading="lazy" decoding="async" src="${urlFotoSegura(c.url)}" alt="" class="img-ampliavel" data-ampliar="${esc(pr.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br>
         <button class="btn sec peq" data-usar-imagem="${pr.produtoId}:${ci}">Usar esta</button></span>`).join('')}
       </div></div></div>`;
   return `<div class="card" style="margin:10px 0"><strong>🖼 Revisar imagens antes de aplicar</strong>
@@ -1805,7 +1856,7 @@ function atualizarCardImagensAjustes() {
    Arquivo nomeado pelo código de barras (789....jpg) ou pelo nome do
    produto (caneta cis azul.jpg). Casa, mostra PRÉVIA e só aplica após
    confirmação. Só produto sem foto ou só com foto da internet recebe;
-   foto manual (data:) nunca é trocada. Redimensiona p/ 900px (reduzirImagem). */
+   foto manual (data:) nunca é trocada. Redimensiona p/ 800px (reduzirImagem). */
 function normalizarNomeImagem(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
@@ -1838,7 +1889,7 @@ function casarImagensPasta(arquivos, produtos) {
     }
     let prod = null, tipo = '';
     const cod = codigoArquivoImagem(base);
-    const codFornArq = (base.match(/\d{4,7}/g) || []).sort((a,b)=>b.length-a.length)[0] || '';
+    const codFornArq = (base.match(/\d{3,7}/g) || []).sort((a,b)=>b.length-a.length)[0] || '';
     if (!cod && codFornArq) {
       const candsF = (produtos || []).filter(p => {
         const cf = String(p.codigoFornecedor || ((p.descricao || '').match(/cód\. fornecedor\s*(\S+)/) || [])[1] || '').replace(/\D/g,'');
@@ -1906,7 +1957,7 @@ async function selecionarImagensPasta(fileList) {
   const linha = (g, i) => `<div class="produto"><div class="info">
       <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-pasta-grupo="${i}" ${g.tipo === 'nome-aproximado' ? '' : 'checked'} style="margin-top:4px">
       <span><strong>${esc(g.nome)}</strong><div class="meta">${rotulo[g.tipo]}${g.substituiAutomatica ? ' · substitui a foto da internet' : ''} · ${g.arquivos.length} arquivo(s)</div></span></label>
-      <div class="linha" style="flex-wrap:wrap;gap:8px;margin-top:6px">${g.arquivos.map(a => `<span style="text-align:center"><img src="${urlFotoSegura(URL.createObjectURL(a))}" alt="" class="img-ampliavel" data-ampliar="${esc(g.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br><span class="meta">${esc(String(a.name || '').split(/[\\/]/).pop())}</span></span>`).join('')}</div>
+      <div class="linha" style="flex-wrap:wrap;gap:8px;margin-top:6px">${g.arquivos.map(a => `<span style="text-align:center"><img loading="lazy" decoding="async" src="${urlFotoSegura(URL.createObjectURL(a))}" alt="" class="img-ampliavel" data-ampliar="${esc(g.nome)}" style="width:76px;height:76px;object-fit:cover;border-radius:8px" title="Toque para ver maior"><br><span class="meta">${esc(String(a.name || '').split(/[\\/]/).pop())}</span></span>`).join('')}</div>
     </div></div>`;
   el.innerHTML = `<div class="card" style="margin:10px 0"><strong>📁 Prévia da pasta de imagens — confira antes de aplicar</strong>
     <p class="sub">${arquivos.length} arquivo(s) · ${r.grupos.length} produto(s) casado(s) · ${r.semCasamento.length} sem casamento · ${r.ignorados.length} ignorado(s). Toque na foto para ver maior. Desmarque o que estiver errado; nome parecido já vem desmarcado.</p>
@@ -1928,7 +1979,7 @@ async function aplicarPreviaPastaImagens() {
     const dataUrls = [];
     for (const arq of g.arquivos) {
       el.querySelector('#btnAplicarPastaImagens').textContent = 'Redimensionando… ' + (++feitos) + '/' + totalArq;
-      const d = await reduzirImagem(arq, 900);
+      const d = await reduzirImagem(arq, 800);
       if (d) dataUrls.push(d); else falhas++;
     }
     if (dataUrls.length) itens.push({ produtoId: g.produtoId, dataUrls });
@@ -2037,8 +2088,9 @@ function converterPacotesImportados(el) {
 }
 /* Leitor de .zip mínimo (sem biblioteca): lê o diretório central,
    aceita entradas stored (0) e deflate (8, via DecompressionStream).
-   Só extrai .xml — usado para importar várias notas de uma vez. */
-async function lerXmlsDoZip(buffer) {
+   Usado para importar várias notas (.xml) e o ZIP oficial de imagens
+   da Reval (arquivos nomeados pelo código Reval do produto). */
+async function lerEntradasDoZip(buffer, aceitaNome, limiteBytes, rotuloLimite) {
   const bytes = new Uint8Array(buffer);
   const dv = new DataView(buffer);
   let eocd = -1;
@@ -2050,7 +2102,7 @@ async function lerXmlsDoZip(buffer) {
   let pos = dv.getUint32(eocd + 16, true);
   if (totalEntradas > 500) throw new Error('zip com arquivos demais (máx. 500)');
   const dec = new TextDecoder('utf-8');
-  const xmls = [];
+  const entradas = [];
   let tamanhoTotal = 0;
   for (let k = 0; k < totalEntradas; k++) {
     if (dv.getUint32(pos, true) !== 0x02014b50) throw new Error('zip corrompido (diretório central)');
@@ -2063,23 +2115,57 @@ async function lerXmlsDoZip(buffer) {
     const offsetLocal = dv.getUint32(pos + 42, true);
     const nome = dec.decode(bytes.slice(pos + 46, pos + 46 + tamNome));
     pos += 46 + tamNome + tamExtra + tamComent;
-    if (!/\.xml$/i.test(nome) || nome.startsWith('__MACOSX/')) continue;
+    if (nome.startsWith('__MACOSX/') || nome.endsWith('/') || !aceitaNome(nome)) continue;
     tamanhoTotal += tamOrig;
-    if (tamanhoTotal > 50 * 1024 * 1024) throw new Error('zip grande demais (máx. 50 MB de XML)');
+    if (tamanhoTotal > limiteBytes) throw new Error('zip grande demais (máx. ' + rotuloLimite + ')');
     if (dv.getUint32(offsetLocal, true) !== 0x04034b50) throw new Error('zip corrompido (arquivo ' + nome + ')');
     const inicioDados = offsetLocal + 30 + dv.getUint16(offsetLocal + 26, true) + dv.getUint16(offsetLocal + 28, true);
     const dadosComp = bytes.slice(inicioDados, inicioDados + tamComp);
     let dados;
     if (metodo === 0) dados = dadosComp;
     else if (metodo === 8) {
-      if (typeof DecompressionStream === 'undefined') throw new Error('este navegador não consegue abrir .zip — descompacte o zip e selecione os XML da pasta');
+      if (typeof DecompressionStream === 'undefined') throw new Error('este navegador não consegue abrir .zip — descompacte o zip e selecione os arquivos da pasta');
       const fluxo = new Blob([dadosComp]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
       dados = new Uint8Array(await new Response(fluxo).arrayBuffer());
-    } else throw new Error('zip com compressão não suportada (método ' + metodo + ') — descompacte e selecione os XML');
-    xmls.push({ nome: nome.split('/').pop(), texto: dec.decode(dados) });
+    } else throw new Error('zip com compressão não suportada (método ' + metodo + ') — descompacte e selecione os arquivos');
+    entradas.push({ nome: nome.split('/').pop(), caminho: nome, dados });
   }
-  if (!xmls.length) throw new Error('nenhum XML de nota dentro do zip');
-  return xmls;
+  return entradas;
+}
+async function lerXmlsDoZip(buffer) {
+  const dec = new TextDecoder('utf-8');
+  const entradas = await lerEntradasDoZip(buffer, nome => /\.xml$/i.test(nome), 50 * 1024 * 1024, '50 MB de XML');
+  if (!entradas.length) throw new Error('nenhum XML de nota dentro do zip');
+  return entradas.map(e => ({ nome: e.nome, texto: dec.decode(e.dados) }));
+}
+const TIPOS_IMAGEM_ZIP = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', avif: 'image/avif' };
+/* ZIP de imagens do fornecedor (ex.: download oficial da Reval, arquivos
+   nomeados pelo código Reval). Devolve File[] para a MESMA prévia da
+   pasta de imagens: casa por código do fornecedor/EAN/nome, mostra a
+   prévia e só aplica com confirmação; foto própria nunca é trocada. */
+async function lerImagensDoZip(buffer) {
+  const entradas = await lerEntradasDoZip(buffer,
+    nome => /\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(nome),
+    100 * 1024 * 1024, '100 MB de imagens');
+  if (!entradas.length) throw new Error('nenhuma imagem (JPG/PNG/WEBP) dentro do zip');
+  return entradas.map(e => {
+    const ext = (e.nome.split('.').pop() || '').toLowerCase();
+    const tipo = TIPOS_IMAGEM_ZIP[ext] || 'image/jpeg';
+    if (typeof File !== 'undefined') return new File([e.dados], e.nome, { type: tipo });
+    const blob = new Blob([e.dados], { type: tipo });
+    try { blob.name = e.nome; } catch (err) {}
+    return blob;
+  });
+}
+async function selecionarZipImagens(arquivo) {
+  const el = $('msgImagensAjustes'); if (!arquivo || !el) return;
+  el.innerHTML = '<div class="aviso">📦 Abrindo o ZIP de imagens…</div>';
+  try {
+    const imagens = await lerImagensDoZip(await arquivo.arrayBuffer());
+    await selecionarImagensPasta(imagens);
+  } catch (e) {
+    el.innerHTML = '<div class="erro">Não consegui abrir esse ZIP: ' + esc(e.message) + '. Confira se é o ZIP de imagens do fornecedor (ex.: download oficial da Reval) ou descompacte e use “Escolher pasta de imagens”.</div>';
+  }
 }
 async function importarNfe(arquivos) {
   const el = $('resultadoNfe'); const u = garantirNfe(usuarioAtual());
@@ -2249,7 +2335,7 @@ async function importarNfe(arquivos) {
         const precoFinal = ex.preco > 0 && Math.abs(precoVenda - precoSugeridoPrevia) < 0.005 ? ex.preco : precoVenda;
         movimentos.push({ produtoId: ex.id, qtd: qtdEntrada, criado: false, custoAnterior: ex.custo }); alterarEstoque(u, ex, qtdEntrada, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e'); aplicarCustoNota(); ex.unidadesPacote = un; ex.custoPacote = it.custo; if (precoPacote && !(ex.precoPacote > 0)) ex.precoPacote = precoPacote; ex.preco = precoFinal; ex.margemPct = percentualSobreCusto(ex.preco, ex.custo) == null ? null : Math.round(percentualSobreCusto(ex.preco, ex.custo) * 10) / 10; if (rolo) ex.margemMetroPct = percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) == null ? null : Math.round(percentualSobreCusto(precoMetroDe(ex), ex.custoMetro) * 10) / 10; ex.categoria = detectarCategoria(it.nome); somados++; continue;
       }
-      const novo = novoProduto({ custoNota: custoUn, custoNotaFornecedor: it.fornecedor || '', custoNotaData: it.emissaoNota || '', custoNotaNF: it.numeroNota || '', custoManual: false, custoOrigem: 'nota', margemPct: percentualSobreCusto(precoVenda, custoUn) == null ? null : Math.round(percentualSobreCusto(precoVenda, custoUn) * 10) / 10, nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, vendePorMetro: !!rolo, sugestaoMetro: false, comprimentoRoloMetros: rolo ? rolo.comprimentoMetros : 0, precoMetro: 0, custoMetro: rolo ? it.custo / rolo.comprimentoMetros : 0, codigoAlternativo: it.codigoAlternativo || '', marca: it.marca || '', ncm: it.ncm || '', cest: it.cest || '', cfop: it.cfop || '', unidadeNota: it.unidadeNota || '', observacaoNota: it.observacaoNota || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (rolo ? BRL(it.custo) + '/rolo de ' + formatarQtd(rolo.comprimentoMetros, 'm') + ' = ' + BRL(it.custo / rolo.comprimentoMetros) + '/m' : un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
+      const novo = novoProduto({ custoNota: custoUn, custoNotaFornecedor: it.fornecedor || '', custoNotaData: it.emissaoNota || '', custoNotaNF: it.numeroNota || '', custoManual: false, custoOrigem: 'nota', margemPct: percentualSobreCusto(precoVenda, custoUn) == null ? null : Math.round(percentualSobreCusto(precoVenda, custoUn) * 10) / 10, nome: it.nome, codigo: it.codigo, tipo: 'outro', categoria: detectarCategoria(it.nome), estoque: soCadastro ? 0 : qtd, custo: custoUn, custoPacote: it.custo, unidadesPacote: un, preco: precoVenda, precoPacote, vendePorMetro: !!rolo, sugestaoMetro: false, comprimentoRoloMetros: rolo ? rolo.comprimentoMetros : 0, precoMetro: rolo&&precoVenda>0?Math.round(precoVenda/rolo.comprimentoMetros*100)/100:0, precoMetroManual: false, custoMetro: rolo ? it.custo / rolo.comprimentoMetros : 0, codigoAlternativo: it.codigoAlternativo || '', marca: it.marca || '', ncm: it.ncm || '', cest: it.cest || '', cfop: it.cfop || '', unidadeNota: it.unidadeNota || '', observacaoNota: it.observacaoNota || '', fornecedor: it.fornecedor, codigoFornecedor: it.codigoFornecedor, descricao: 'Importado NF-e · cód. fornecedor ' + it.codigoFornecedor + ' · custo ' + (rolo ? BRL(it.custo) + '/rolo de ' + formatarQtd(rolo.comprimentoMetros, 'm') + ' = ' + BRL(it.custo / rolo.comprimentoMetros) + '/m' : un > 1 ? BRL(it.custo) + '/pacote c/' + un + ' = ' + BRL(custoUn) + '/un.' : BRL(it.custo)) + ' · preço sugerido custo+' + margemRevenda(u) + '%' });
       u.produtos.push(novo);
       if (!soCadastro) registrarMovimentacaoEstoque(u, novo, qtd, 'entrada', 'Importação de NF-e' + ((notasValidas.find(n => n.chave === it.chaveNota) || {}).numero ? ' ' + (notasValidas.find(n => n.chave === it.chaveNota) || {}).numero : ''), 'importação NF-e', null, 0, qtd);
       movimentos.push({ produtoId: novo.id, qtd: soCadastro ? 0 : qtd, criado: true, soCadastro }); novos++;
@@ -2277,7 +2363,7 @@ async function importarNfe(arquivos) {
     const idsAfetados = [...new Set(movimentos.map(m => m.produtoId))];
     const semFotoQtd = idsAfetados.filter(id => { const p = u.produtos.find(x => x.id === id); return p && !(p.fotos && p.fotos.length); }).length;
     const rolosQtd = new Set(itensValidos.filter(i => detectarRoloMetro(i.nome, i.unidadeNota)).map(i => i.codigo || nomeNormalizado(i.nome))).size;
-    $('msgImportacaoNfe').innerHTML = `<div class="ok"><strong>Relatório da importação:</strong> ${novos} produto(s) novo(s) · ${somados} atualizado(s)${soCadastro ? ' (só cadastro, sem somar estoque; custo da nota, estoque/preço mantidos)' : ' (estoque somado)'} · ${semBarraQtd} sem código de barras · ${conflitosQtd} conflito(s) de EAN (mesmo código, nomes diferentes) · ${semFotoQtd} sem foto${semFotoQtd ? ' — use o botão &quot;Procurar fotos pelo código de barras&quot; abaixo' : ''}${rolosQtd ? ' · 🧻 ' + rolosQtd + ' rolo(s) por metro detectado(s): defina o preço por metro em Catálogo &gt; Editar (custo/metro já calculado)' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo.${contasCriadas ? ' ' + contasCriadas + ' duplicata(s) a vencer entraram como <strong>contas a confirmar</strong> na aba Contas: confirme se são de vocês ou ignore para desconsiderar o valor.' : ''}${dupVencidas ? ' ' + dupVencidas + ' duplicata(s) já vencida(s) foram desconsideradas (consideradas já pagas).' : ''} Errou? Use "Desfazer última importação" abaixo.</div>`;
+    $('msgImportacaoNfe').innerHTML = `<div class="ok"><strong>Relatório da importação:</strong> ${novos} produto(s) novo(s) · ${somados} atualizado(s)${soCadastro ? ' (só cadastro, sem somar estoque; custo da nota, estoque/preço mantidos)' : ' (estoque somado)'} · ${semBarraQtd} sem código de barras · ${conflitosQtd} conflito(s) de EAN (mesmo código, nomes diferentes) · ${semFotoQtd} sem foto${semFotoQtd ? ' — use o botão &quot;Procurar fotos pelo código de barras&quot; abaixo' : ''}${rolosQtd ? ' · 🧻 ' + rolosQtd + ' rolo(s) por metro detectado(s): preço/metro calculado do rolo ÷ comprimento; confira em Catálogo &gt; Editar' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo.${contasCriadas ? ' ' + contasCriadas + ' duplicata(s) a vencer entraram como <strong>contas a confirmar</strong> na aba Contas: confirme se são de vocês ou ignore para desconsiderar o valor.' : ''}${dupVencidas ? ' ' + dupVencidas + ' duplicata(s) já vencida(s) foram desconsideradas (consideradas já pagas).' : ''} Errou? Use "Desfazer última importação" abaixo.</div>`;
     const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el);
   };
   el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
@@ -3967,6 +4053,7 @@ function renderizarContaLogada(r) {
 
 /* ---------- ajustes ---------- */
 function carregarAjustesNaTela() {
+  atualizarCardEspaco();
   const u = usuarioAtual(); if (!u) return;
   const a = u.ajustes;
   $('ajPla').value = a.pla; $('ajPetg').value = a.petg; $('ajMaquina').value = a.maquina;
@@ -4389,6 +4476,8 @@ function ligarEventos() {
   $('btnNovoProduto').onclick = () => abrirFormProduto(null);
   if ($('btnDestravarCusto')) $('btnDestravarCusto').onclick = destravarCustoForm;
   if ($('btnVoltarCustoNota')) $('btnVoltarCustoNota').onclick = voltarCustoNotaForm;
+  if ($('btnRecalcularPrecoMetro')) $('btnRecalcularPrecoMetro').onclick = recalcularPrecoMetroForm;
+  if ($('btnLiberarEspaco')) $('btnLiberarEspaco').onclick = liberarEspacoAparelhoUI;
   $('btnCancelarProduto').onclick = () => { mostrarAba('catalogo'); renderizarCatalogo(); };
   $('btnSalvarProduto').onclick = salvarProduto;
   $('pTipo').onchange = () => { $('campos3d').style.display = $('pTipo').value === '3d' ? '' : 'none'; };
@@ -4421,6 +4510,8 @@ function ligarEventos() {
   const bArqImg = $('btnArquivosImagens'); if (bArqImg) bArqImg.onclick = () => $('inputArquivosImagens').click();
   const inpPasta = $('inputPastaImagens'); if (inpPasta) inpPasta.onchange = e => { selecionarImagensPasta(e.target.files); e.target.value = ''; };
   const inpArqImg = $('inputArquivosImagens'); if (inpArqImg) inpArqImg.onchange = e => { selecionarImagensPasta(e.target.files); e.target.value = ''; };
+  const bZipImg = $('btnZipImagens'); if (bZipImg) bZipImg.onclick = () => $('inputZipImagens').click();
+  const inpZipImg = $('inputZipImagens'); if (inpZipImg) inpZipImg.onchange = e => { selecionarZipImagens(e.target.files[0]); e.target.value = ''; };
   $('btnVoltarNfe').onclick = () => mostrarAba('ajustes');
   $('inputNfe').onchange = e => { if (e.target.files.length) importarNfe(e.target.files); };
   $('btnCalcular').onclick = mostrarCalculo;
