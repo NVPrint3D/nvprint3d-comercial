@@ -47,7 +47,7 @@ function formatarQtd(v, unidade) {
   const txt = Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',');
   return unidade ? txt + ' ' + unidade : txt;
 }
-const REGRA_MEDIDA_VERSAO = 48; /* v48: carimbo da regra de medida aplicada */
+const REGRA_MEDIDA_VERSAO = 49; /* v49: carimbo da regra de medida aplicada */
 function detectarRoloMetro(nome, unidadeNota) {
   const unidade = String(unidadeNota || '').trim().toUpperCase();
   const n = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
@@ -55,12 +55,12 @@ function detectarRoloMetro(nome, unidadeNota) {
      mesmo RL com dimensão CMxM (ex.: dupla face 1,2CMX30M RL).
      Contact/plástico adesivo e cetim NÃO estão na lista: continuam metro. */
   if (/\b(?:ADESIVA|CREPE|ISOLANTE|EMPACOTAMENTO|DUPLA\s+FACE|DUREX|GOMADA|MASKING|SILVER\s+TAPE)\b/.test(n)) return null;
-  /* v47 (decisão do MARCO): fita de cetim vende CORTADA por metro, mesmo
-     quando a nota traz UN/UNIDADE (15MM 10M Cinderela). Só cetim com
-     largura + comprimento explícitos; fita adesiva/crepe/isolante/
-     empacotamento/dupla face/silver tape NÃO entram (vendem fechadas). */
+  /* v49 (MARCO reverteu a v47, Antigravity estava certo): fita de cetim
+     com unidade UN/UNIDADE (15MM 10M Cinderela) NÃO vira metro sozinha;
+     vende o rolo fechado por unidade e, se precisar, ele muda no Editar.
+     Cetim RL/ROLO (22/38MM 50M) continua metro, como contact. */
   const ehCetim = /\bFITA\s+DE\s+CETIM\b/.test(n);
-  if (!ehCetim && !(unidade === 'RL' || unidade === 'ROLO' || /\bROLO\b/.test(n))) return null;
+  if (!(unidade === 'RL' || unidade === 'ROLO' || /\bROLO\b/.test(n))) return null;
   /* Fita de empacotamento/adesiva em PCT.C/04-10 (48MMX40M) é vendida por
      rolo dentro do pacote, não cortada por metro: pacote c/N no nome sem
      unidade RL/ROLO na nota nunca vira metro (v46). */
@@ -297,8 +297,31 @@ function corrigirMedidaPacoteErrada(p) {
   p.pacoteConvertido = true;
   return true;
 }
+/* v49: desfaz a autocorreção da v47/v48 — cetim UN/UNIDADE convertido
+   automaticamente p/ metro volta a unidade normal ao abrir. NÃO desfaz
+   configuração de propósito: precoMedidaManual/precoMetroManual (preço
+   por metro definido pela Flávia) ou pacoteManual (salvou no Editar com
+   a medida) mantêm o metro; só para de autocorrigir novos. Estoque não
+   é mexido (conversão automática com estoque>0 era só sugestão). */
+function reverterCetimUnAutomatico(p) {
+  if (!p || p.tipo === '3d') return false;
+  const n = String(p.nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  if (!/\bFITA\s+DE\s+CETIM\b/.test(n)) return false;
+  const unidade = String(p.unidadeNota || '').trim().toUpperCase();
+  if (unidade === 'RL' || unidade === 'ROLO' || /\bROLO\b/.test(n)) return false;
+  if (!(medidaValida(p.medidaPreco) === 'm' || p.vendePorMetro || p.sugestaoMetro)) return false;
+  if (p.precoMedidaManual || p.precoMetroManual || p.pacoteManual) return false;
+  p.medidaPreco = ''; p.quantidadeEmbalagem = 0;
+  p.vendePorMetro = false; p.sugestaoMetro = false; p.comprimentoRoloMetros = 0;
+  p.precoMetro = 0; p.precoMetroManual = false; p.custoMetro = 0;
+  p.precoMedida = 0; p.precoMedidaManual = false; p.custoMedida = 0;
+  p.margemMedidaPct = null; p.margemMetroPct = null;
+  p.avisoCorrecaoMedida = 'Fita de cetim voltou a vender por unidade (rolo fechado): a conversão automática para metro foi desfeita. Se quiser vender cortada, defina a medida metro no Editar.';
+  return true;
+}
 function normalizarProdutoMetro(p) {
   if (!p) return p;
+  reverterCetimUnAutomatico(p);
   corrigirMedidaPacoteErrada(p);
   p.regraMedidaVersao = REGRA_MEDIDA_VERSAO; /* carimbo: aparelho antigo não reaplica regra velha */
   p.sugestaoPacote = !!p.sugestaoPacote;
@@ -356,7 +379,9 @@ const normalizarProdutoMedida = normalizarProdutoMetro;
 /* Migração segura dos já importados: só marca a sugestão e preenche
    comprimento/custo por metro. NÃO mexe em preço de venda nem estoque. */
 function aplicarSugestaoMetro(p) {
-  if (!p || ehProdutoMetro(p)) return false;
+  if (!p) return false;
+  if (reverterCetimUnAutomatico(p)) { normalizarProdutoMetro(p); return true; }
+  if (ehProdutoMetro(p)) return false;
   if (medidaValida(p.medidaPreco) && medidaValida(p.medidaPreco) !== 'm') return false; /* medida já escolhida (un/kg/...) não vira metro */
   const det = detectarRoloMetro(p.nome, p.unidadeNota);
   if (!det) return false;
@@ -2716,7 +2741,7 @@ async function importarNfe(arquivos) {
      <p><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="nfeSoCadastro" style="width:auto;margin-top:3px"> <span><strong>Só cadastrar produtos (sem somar estoque)</strong> — produto novo entra com estoque 0; produto que já existe mantém estoque, preço de venda e foto, e só atualiza o custo (e fornecedor) pelo valor da nota. Use para importar notas antigas só para montar o catálogo.</span></label></p>
      <p><button class="btn" id="btnImportarTodosNfe">Importar todos (${itens.length})</button></p>
      <p class="sub">Pacote detectado pelo nome (CX.C/12, POTE-24, C/48UN…): estoque entra em <strong>unidades</strong>, custo e preço por unidade, com preço do pacote ao lado. Se a detecção errar, corrija <strong>Un./pacote</strong> (1 = vende o pacote inteiro).</p>
-     ${itens.some(it => detectarRoloMetro(it.nome, it.unidadeNota)) ? '<div class="aviso">🧻 Rolo por metro detectado (dimensão no nome + unidade RL, ou fita de cetim cortada por metro): o app guarda comprimento e custo por metro, mas <strong>não inventa preço por metro</strong> — defina em Catálogo &gt; Editar. Importando com estoque, entra em metros; só cadastro entra com estoque 0.</div>' : ''}
+     ${itens.some(it => detectarRoloMetro(it.nome, it.unidadeNota)) ? '<div class="aviso">🧻 Rolo por metro detectado (dimensão no nome + unidade RL/ROLO): o app guarda comprimento e custo por metro, mas <strong>não inventa preço por metro</strong> — defina em Catálogo &gt; Editar. Importando com estoque, entra em metros; só cadastro entra com estoque 0.</div>' : ''}
      <table><tr><th>Produto</th><th>Categoria</th><th>Código</th><th>Qtd pacotes</th><th>Un./pacote</th><th>Custo pacote</th><th>Custo un.</th><th>Preço venda un. (editável)</th><th>Preço pacote</th><th></th></tr>
      ${itens.map((it,i)=>{const rolo=detectarRoloMetro(it.nome,it.unidadeNota);const exPrev=encontrarProdutoImportacao(u,it);const un=rolo?1:detectarUnidadesPacoteNfe(it,exPrev);const convPrev=(!rolo&&exPrev)?conversaoMedidaNfe(exPrev,it):null;return `<tr><td>${esc(it.nome)}${rolo?`<div class="meta">🧻 rolo ${formatarQtd(rolo.comprimentoMetros,'m')} · custo ${BRL(it.custo/rolo.comprimentoMetros)}/m · preço/metro a definir</div>`:''}${!rolo&&un>1?`<div class="meta">📦 embalagem/caixa c/${un}: preço principal por unidade, embalagem ao lado</div>`:''}${convPrev?`<div class="meta">⚖️ conversão: ${formatarQtd(it.qtd)} embalagem(ns) × ${formatarQtd(convPrev.fator, simboloMedida(convPrev.medida))} = entra ${formatarQtd(convPrev.qtdEntrada, simboloMedida(convPrev.medida))} no estoque · custo ${BRLMedida(convPrev.custoMedida)}/${simboloMedida(convPrev.medida)}</div>`:''}</td><td>${esc(detectarCategoria(it.nome))}</td><td>${esc(it.codigo || 'SEM GTIN')}${it.codigoAlternativo ? '<div class="meta">pacote: ' + esc(it.codigoAlternativo) + '</div>' : ''}</td><td>${it.qtd}${rolo?' rolo(s)':''}</td><td>${rolo?formatarQtd(rolo.comprimentoMetros,'m'):`<input type="number" min="1" step="1" id="unidadesNfe-${i}" value="${un}" style="width:70px">`}</td><td>${BRL(it.custo)}${rolo?' / rolo':''}</td><td id="custoUnNfe-${i}">${rolo?BRL(it.custo/rolo.comprimentoMetros)+'/m':BRL(custoUnitario(it.custo,un))}</td><td><input type="number" min="0" step="0.01" id="precoNfe-${i}" value="${precoSugerido(rolo?it.custo:custoUnitario(it.custo,un), margemRevenda(u)).toFixed(2)}" style="width:110px">${rolo?'<div class="meta">preço do rolo</div>':''}</td><td id="precoPacoteNfe-${i}">${un>1?BRL(precoSugerido(it.custo, margemRevenda(u))):'—'}</td><td><button class="btn sec peq" data-nfe="${i}">Cadastrar</button></td></tr>`}).join('')}</table>` +
     botoesNfeHTML(u);
