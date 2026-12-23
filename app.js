@@ -2476,9 +2476,10 @@ async function importarNfe(arquivos) {
     notas.map(n => `<div class="ok">NF-e ${esc(n.numero)} · ${esc(n.fornecedor)} · ${n.itens.length} itens · total ${BRL(n.total)}${n.viaPdf ? ' · <strong>lida do PDF (DANFE): confira item a item — PDF não traz código de barras; o XML importa exato</strong>' : ''}</div>`).join('') +
     (() => {
       const hojeRef = hojeISO();
-      const todasDup = notas.flatMap(n => n.duplicatas || []);
-      const futuras = todasDup.filter(d => d.vencimento >= hojeRef);
-      const vencidas = todasDup.filter(d => d.vencimento < hojeRef);
+      const classesDup = notas.map(n => classificarDuplicatasNfe(u, n, hojeRef));
+      const futuras = classesDup.flatMap(c => c.novas);
+      const jaExistentes = classesDup.flatMap(c => c.jaExistentes);
+      const vencidas = classesDup.flatMap(c => c.vencidas);
       const chavesDe = (codigo, alt, cprod, forn, nome) => [
         codigo ? 'ean:' + codigo : '', alt ? 'ean:' + alt : '',
         cprod ? 'cprod:' + nomeNormalizado(forn) + '|' + cprod : '',
@@ -2501,13 +2502,13 @@ async function importarNfe(arquivos) {
       const conflitos = [...nomesPorEan.entries()].filter(([, nomes]) => nomes.size > 1);
       return (semGtin.length ? `<div class="aviso">⚠️ ${semGtin.length} produto(s) sem código de barras na nota (SEM GTIN): ${semGtin.map(it => esc(it.nome)).join(' · ')} — cadastrado(s) sem código de barras, sem duplicar (reconhecido pelo código do fornecedor/nome).</div>` : '') +
       (conflitos.length ? `<div class="aviso">⚠️ Mesmo código de barras com nomes diferentes (vira um produto só, com o nome da nota mais nova — confira): ${conflitos.map(([ean, nomes]) => ean + ': ' + [...nomes.values()].map(esc).join(' / ')).join(' · ')}</div>` : '') +
-      `<div class="ok">📦 Lote: ${notas.length} nota(s) em ordem da mais antiga para a mais nova (o custo final é o da nota mais nova) · ${novosPrev} produto(s) novo(s) · ${atualizadosPrev} produto(s) atualizado(s) · ${futuras.length} duplicata(s) futura(s) entrarão como contas a confirmar · ${vencidas.length} duplicata(s) já vencida(s) desconsiderada(s) (consideradas já pagas, não criam conta).</div>` +
+      `<div class="ok">📦 Lote: ${notas.length} nota(s) em ordem da mais antiga para a mais nova (o custo final é o da nota mais nova) · ${novosPrev} produto(s) novo(s) · ${atualizadosPrev} produto(s) atualizado(s) · ${futuras.length} duplicata(s) futura(s) nova(s) entrarão como contas a confirmar · ${jaExistentes.length} duplicata(s) já existente(s), não serão duplicadas · ${vencidas.length} duplicata(s) já vencida(s) desconsiderada(s) (consideradas já pagas, não criam conta).</div>` +
       notas.filter(n => n.jaCadastradaSemEstoque).map(n => `<div class="aviso">ℹ️ NF-e ${esc(n.numero)} já foi importada antes <strong>só para cadastrar produtos (sem somar estoque)</strong>. Importar agora sem marcar &quot;só cadastrar&quot; soma o estoque dela uma vez; marcando, só atualiza o custo de novo.</div>`).join('') +
       notas.map(n => {
-        const fut = (n.duplicatas || []).filter(d => d.vencimento >= hojeRef);
-        const venc = (n.duplicatas || []).filter(d => d.vencimento < hojeRef);
-        if (!fut.length && !venc.length) return `<div class="ok">NF-e ${esc(n.numero)} sem duplicata${n.viaPdf ? ' lida do PDF (duplicata só é lida do XML)' : ' (à vista)'} — nenhuma conta a pagar será criada.</div>`;
-        return `<div class="aviso">💳 NF-e ${esc(n.numero)}: ${fut.length ? fut.length + ' duplicata(s) a vencer (' + fut.map(d => 'duplicata ' + esc(d.numero || '') + ' · ' + BRL(d.valor) + ' · vencimento ' + formatarDataBR(d.vencimento)).join(' · ') + ') entrarão na aba Contas como <strong>contas a confirmar</strong> — só <strong>Confirmar</strong> (é nossa) ou <strong>Ignorar</strong> (não é nossa, o valor é desconsiderado e não volta). Não entram nos totais nem no fluxo até confirmar.' : 'nenhuma duplicata a vencer.'}${venc.length ? ' ' + venc.length + ' duplicata(s) já vencida(s) desconsiderada(s) — consideradas já pagas, não criam conta.' : ''}</div>`;
+        const classe = classificarDuplicatasNfe(u, n, hojeRef);
+        const fut = classe.novas, ja = classe.jaExistentes, venc = classe.vencidas;
+        if (!fut.length && !ja.length && !venc.length) return `<div class="ok">NF-e ${esc(n.numero)} sem duplicata${n.viaPdf ? ' lida do PDF (duplicata só é lida do XML)' : ' (à vista)'} — nenhuma conta a pagar será criada.</div>`;
+        return `<div class="aviso">💳 NF-e ${esc(n.numero)}: ${fut.length ? fut.length + ' duplicata(s) nova(s) a vencer (' + fut.map(d => 'duplicata ' + esc(d.numero || '') + ' · ' + BRL(d.valor) + ' · vencimento ' + formatarDataBR(d.vencimento)).join(' · ') + ') entrarão na aba Contas como <strong>contas a confirmar</strong> — só <strong>Confirmar</strong> (é nossa) ou <strong>Ignorar</strong> (não é nossa, o valor é desconsiderado e não volta). Não entram nos totais nem no fluxo até confirmar.' : 'nenhuma duplicata nova a vencer.'}${ja.length ? ' ' + ja.length + ' duplicata(s) já existente(s) (' + ja.map(d => 'duplicata ' + esc(d.numero || '') + ' · ' + BRL(d.valor) + ' · vencimento ' + formatarDataBR(d.vencimento)).join(' · ') + '), não serão duplicadas — as contas já estão na aba Contas na situação atual.' : ''}${venc.length ? ' ' + venc.length + ' duplicata(s) já vencida(s) desconsiderada(s) — consideradas já pagas, não criam conta.' : ''}</div>`;
       }).join('');
     })() +
     (erros.length ? `<div class="erro">${esc(erros.join(' '))}</div>` : '') +
@@ -2622,11 +2623,12 @@ async function importarNfe(arquivos) {
       const existente = u.nfeImportadas.find(n => n.chave === reg.chave);
       if (existente) Object.assign(existente, reg); else u.nfeImportadas.push(reg);
     }
-    let contasCriadas = 0, dupVencidas = 0; const idsContasDuplicatas = [];
+    let contasCriadas = 0, dupVencidas = 0, dupJaExistentes = 0; const idsContasDuplicatas = [];
     for (const nota of notasValidas) {
       const rDup = registrarDuplicatasNfe(u, nota);
       contasCriadas += rDup.criadas.length;
       dupVencidas += rDup.desconsideradasVencidas || 0;
+      dupJaExistentes += (rDup.jaExistiam || []).length;
       idsContasDuplicatas.push(...rDup.criadas.map(c => c.id));
     }
     u.ultimaImportacaoNfe = { em: new Date().toISOString(), notas: registro, movimentos, contasDuplicatas: idsContasDuplicatas };
@@ -2640,7 +2642,7 @@ async function importarNfe(arquivos) {
     const idsAfetados = [...new Set(movimentos.map(m => m.produtoId))];
     const semFotoQtd = idsAfetados.filter(id => { const p = u.produtos.find(x => x.id === id); return p && !(p.fotos && p.fotos.length); }).length;
     const rolosQtd = new Set(itensValidos.filter(i => detectarRoloMetro(i.nome, i.unidadeNota)).map(i => i.codigo || nomeNormalizado(i.nome))).size;
-    $('msgImportacaoNfe').innerHTML = `<div class="ok"><strong>Relatório da importação:</strong> ${novos} produto(s) novo(s) · ${somados} atualizado(s)${soCadastro ? ' (só cadastro, sem somar estoque; custo da nota, estoque/preço mantidos)' : ' (estoque somado)'} · ${semBarraQtd} sem código de barras · ${conflitosQtd} conflito(s) de EAN (mesmo código, nomes diferentes) · ${semFotoQtd} sem foto${semFotoQtd ? ' — use o botão &quot;Procurar fotos pelo código de barras&quot; abaixo' : ''}${rolosQtd ? ' · 🧻 ' + rolosQtd + ' rolo(s) por metro detectado(s): preço/metro calculado do rolo ÷ comprimento; confira em Catálogo &gt; Editar' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo.${contasCriadas ? ' ' + contasCriadas + ' duplicata(s) a vencer entraram como <strong>contas a confirmar</strong> na aba Contas: confirme se são de vocês ou ignore para desconsiderar o valor.' : ''}${dupVencidas ? ' ' + dupVencidas + ' duplicata(s) já vencida(s) foram desconsideradas (consideradas já pagas).' : ''} Errou? Use "Desfazer última importação" abaixo.</div>`;
+    $('msgImportacaoNfe').innerHTML = `<div class="ok"><strong>Relatório da importação:</strong> ${novos} produto(s) novo(s) · ${somados} atualizado(s)${soCadastro ? ' (só cadastro, sem somar estoque; custo da nota, estoque/preço mantidos)' : ' (estoque somado)'} · ${semBarraQtd} sem código de barras · ${conflitosQtd} conflito(s) de EAN (mesmo código, nomes diferentes) · ${semFotoQtd} sem foto${semFotoQtd ? ' — use o botão &quot;Procurar fotos pelo código de barras&quot; abaixo' : ''}${rolosQtd ? ' · 🧻 ' + rolosQtd + ' rolo(s) por metro detectado(s): preço/metro calculado do rolo ÷ comprimento; confira em Catálogo &gt; Editar' : ''}. Estoque em unidades e preço por unidade (custo + ${margemRevenda(u)}%, pacote ao lado) já preenchidos — ajuste % em massa ou valor manual abaixo.${contasCriadas ? ' ' + contasCriadas + ' duplicata(s) a vencer entraram como <strong>contas a confirmar</strong> na aba Contas: confirme se são de vocês ou ignore para desconsiderar o valor.' : ''}${dupJaExistentes ? ' ' + dupJaExistentes + ' duplicata(s) já existente(s) não foram duplicadas.' : ''}${dupVencidas ? ' ' + dupVencidas + ' duplicata(s) já vencida(s) foram desconsideradas (consideradas já pagas).' : ''} Errou? Use "Desfazer última importação" abaixo.</div>`;
     const area = document.createElement('div'); area.innerHTML = botoesNfeHTML(u); el.appendChild(area); ligarBotoesNfe(el);
   };
   el.querySelectorAll('[data-nfe]').forEach(b => b.onclick = () => {
@@ -3277,17 +3279,39 @@ function conversaoMedidaNfe(produto, item) {
     custoEmbalagem: numeroFlexivel(item.custo),
     custoMedida: qtdEmb > 0 ? numeroFlexivel(item.custo) / qtdEmb : 0 };
 }
+function duplicataOrigemId(nota, dup) {
+  const valor = Math.round((parseFloat(dup && dup.valor) || 0) * 100) / 100;
+  return nota.chave + '|' + ((dup && dup.numero) || ((dup && dup.vencimento) + '|' + valor));
+}
+/* Classifica duplicatas da prévia: nova (futura, ainda sem conta),
+   já existente (mesma chave+duplicata em qualquer situação) ou vencida. */
+function classificarDuplicatasNfe(u, nota, hojeRef) {
+  const ref = hojeRef || hojeISO();
+  const existentes = new Set(contasPagarDe(u).map(c => c.origemId).filter(Boolean));
+  const novas = [], jaExistentes = [], vencidas = [], vistas = new Set();
+  for (const dup of (nota && nota.duplicatas) || []) {
+    const valor = Math.round((parseFloat(dup.valor) || 0) * 100) / 100;
+    if (!(valor > 0) || !dup.vencimento) continue;
+    const id = duplicataOrigemId(nota, dup);
+    if (vistas.has(id)) { jaExistentes.push(dup); continue; }
+    vistas.add(id);
+    if (existentes.has(id)) jaExistentes.push(dup);
+    else if (dup.vencimento < ref) vencidas.push(dup);
+    else novas.push(dup);
+  }
+  return { novas, jaExistentes, vencidas };
+}
 function registrarDuplicatasNfe(u, nota) {
   const criadas = [], jaExistiam = [];
   let desconsideradasVencidas = 0;
   for (const dup of (nota && nota.duplicatas) || []) {
     const valor = Math.round((parseFloat(dup.valor) || 0) * 100) / 100;
     if (!(valor > 0) || !dup.vencimento) continue;
-    /* Duplicata já vencida é considerada já paga: não cria conta. */
-    if (dup.vencimento < hojeISO()) { desconsideradasVencidas++; continue; }
-    const origemId = nota.chave + '|' + (dup.numero || (dup.vencimento + '|' + valor));
+    const origemId = duplicataOrigemId(nota, dup);
     const existente = contasPagarDe(u).find(c => c.origemId === origemId);
     if (existente) { jaExistiam.push(existente); continue; }
+    /* Duplicata já vencida é considerada já paga: não cria conta. */
+    if (dup.vencimento < hojeISO()) { desconsideradasVencidas++; continue; }
     const conta = { id: uid(), fornecedor: String(nota.fornecedor || 'Fornecedor NF-e').slice(0, 120),
       descricao: ('Duplicata ' + (dup.numero || '') + ' da NF-e ' + (nota.numero || '') + (nota.pedido ? ' · pedido ' + nota.pedido : '') + ' — conferir se é nossa').slice(0, 200),
       valor, vencimento: dup.vencimento, situacao: 'a-confirmar', pago: false, pagoEm: null,
