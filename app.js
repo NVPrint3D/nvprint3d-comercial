@@ -59,6 +59,8 @@ function detectarRoloMetro(nome, unidadeNota) {
 }
 function comprimentoRoloDe(p) { return Math.max(0, numeroFlexivel(p && p.comprimentoRoloMetros)); }
 function ehProdutoMetro(p) { return !!(p && p.vendePorMetro && comprimentoRoloDe(p) > 0); }
+/* Rolo detectado (sugestão) também exibe preço/metro derivado como principal. */
+function ehRoloMetro(p) { return !!(p && (p.vendePorMetro || p.sugestaoMetro) && comprimentoRoloDe(p) > 0); }
 function custoMetroDe(p) {
   if (!p) return 0;
   const comp = comprimentoRoloDe(p);
@@ -113,7 +115,10 @@ function aplicarSugestaoMetro(p) {
   const det = detectarRoloMetro(p.nome, p.unidadeNota);
   if (!det) return false;
   let mudou = false;
-  if (!p.sugestaoMetro) { p.sugestaoMetro = true; mudou = true; }
+  if (!(numeroFlexivel(p.estoque) > 0)) { /* estoque 0: ativar não muda semântica (0 m = 0) */
+    if (!p.vendePorMetro) { p.vendePorMetro = true; mudou = true; }
+    if (p.sugestaoMetro) { p.sugestaoMetro = false; mudou = true; }
+  } else if (!p.sugestaoMetro) { p.sugestaoMetro = true; mudou = true; }
   if (!comprimentoRoloDe(p)) { p.comprimentoRoloMetros = det.comprimentoMetros; mudou = true; }
   if (!p.precoMetroManual) { const pm=precoMetroDe(p); if (Math.abs(numeroFlexivel(p.precoMetro)-pm)>0.004){p.precoMetro=pm;mudou=true;} }
   const cm = custoMetroDe(p);
@@ -782,8 +787,7 @@ function renderizarCatalogo() {
       ${imgAmpliavel(p)}
       <div class="info">
         <strong>${esc(p.nome)}</strong> ${p.fotos && p.fotos.length > 1 ? `<span class="meta">· ${p.fotos.length} fotos</span>` : ''}
-        <div class="preco">${BRL(p.preco)}${ehProdutoMetro(p) ? ' <span class="meta">/ rolo de ' + formatarQtd(comprimentoRoloDe(p), 'm') + '</span>' : (p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>
-        ${ehProdutoMetro(p) ? `<div class="meta"><strong>${precoMetroDe(p) > 0 ? BRL(precoMetroDe(p)) + ' / metro' : '⚠ falta definir o preço por metro em Editar'}</strong> · custo ${BRL(custoMetroDe(p))}/m · custo do rolo ${BRL(p.custo)}</div>` : p.sugestaoMetro ? `<div class="meta">🧻 Rolo de ${formatarQtd(comprimentoRoloDe(p), 'm')} · custo ${BRL(custoMetroDe(p))}/m · <strong>${precoMetroDe(p)>0?BRL(precoMetroDe(p))+' / metro (preço do rolo ÷ '+formatarQtd(comprimentoRoloDe(p),'m')+')':'defina o preço do rolo'}</strong> · toque em Editar para ativar</div>` : ''}
+        ${ehRoloMetro(p) && precoMetroDe(p) > 0 ? `<div class="preco">${BRL(precoMetroDe(p))}<span class="meta">/m</span></div><div class="meta">rolo ${formatarQtd(comprimentoRoloDe(p), 'm')}: ${BRL(p.preco)} · custo ${BRL(custoMetroDe(p))}/m${p.sugestaoMetro ? ' · confira o estoque em metros em Editar' : ''}</div>` : `<div class="preco">${BRL(p.preco)}${(p.unidadesPacote||1)>1?' <span class="meta">/ unidade</span>':''}</div>${ehRoloMetro(p) ? '<div class="meta">🧻 Rolo de ' + formatarQtd(comprimentoRoloDe(p), 'm') + ' · custo ' + BRL(custoMetroDe(p)) + '/m · defina o preço do rolo</div>' : ''}`}
         ${numeroFlexivel(p.custo) > 0 && numeroFlexivel(p.preco) > 0 ? `<div class="meta">custo ${BRL(p.custo)} · +${formatarPercentual(percentualSobreCusto(p.preco, p.custo))} sobre o custo${ehProdutoMetro(p) && precoMetroDe(p) > 0 && custoMetroDe(p) > 0 ? ' · metro +' + formatarPercentual(percentualSobreCusto(precoMetroDe(p), custoMetroDe(p))) : ''}</div>` : ''}
         ${(p.unidadesPacote||1)>1?`<div class="meta">Pacote c/${p.unidadesPacote}: ${p.precoPacote?BRL(p.precoPacote):'—'} · custo un. ${BRL(p.custo)} · custo pacote ${BRL(p.custoPacote||p.custo*p.unidadesPacote)}</div>`:''}
         <div class="meta">${esc(p.categoria || '')}${p.marca ? ' · ' + esc(p.marca) : ''}${p.codigo ? ' · cód. barras ' + esc(p.codigo) : ''}${p.codigoAlternativo ? ' · pacote ' + esc(p.codigoAlternativo) : ''} · ${p.tipo === '3d' ? 'Impressão 3D' : 'Outros produtos'} · ${p.tipo === '3d' ? esc(p.filamento) + ' ' + (p.peso || 0) + 'g · ' + (p.tempo || 0) + 'h · ' : ''}Estoque: <span class="${precisaRepor(p) ? 'estoque-baixo' : ''}">${estoqueTextoProduto(p)}${precisaRepor(p) ? ' ⚠ repor (mín. ' + formatarQtd(estoqueMinimoDe(p), ehProdutoMetro(p) ? 'm' : 'un.') + ')' : ''}${estoqueIdealDe(p) ? ' · ideal ' + formatarQtd(estoqueIdealDe(p), ehProdutoMetro(p) ? 'm' : 'un.') : ''}${(p.unidadesPacote||1)>1?' (≈'+(p.estoque/p.unidadesPacote).toFixed(1).replace('.',',')+' pacotes)':''}</span></div>
@@ -887,9 +891,9 @@ function venderRapido(id) {
     if (/rolo/i.test(escolha)) tipo = 'rolo';
     else { tipo = 'metro'; qtd = numeroFlexivel(escolha); if (!(qtd > 0)) return alert('Informe os metros, ex.: 0,5 ou 1,25 — ou digite ROLO.'); }
   } else if (p.sugestaoMetro) {
-    const escolha = prompt('Este rolo ainda não tem preço por metro (custo ' + BRL(custoMetroDe(p)) + '/m).\nDigite ROLO para vender o rolo inteiro por ' + BRL(p.preco) + ', ou cancele e toque em Editar para definir preço por metro e estoque em metros.', 'ROLO');
+    const escolha = prompt('Preço por metro: ' + BRL(precoMetroDe(p)) + '/m (rolo ' + BRL(p.preco) + ' ÷ ' + formatarQtd(comprimentoRoloDe(p), 'm') + ').\nO estoque ainda está em rolos: digite ROLO para vender o rolo inteiro, ou cancele e confira o estoque em metros em Editar para vender cortado.', 'ROLO');
     if (escolha === null) return;
-    if (!/rolo/i.test(escolha)) return alert('Para vender cortado, toque em Editar e defina o preço por metro.');
+    if (!/rolo/i.test(escolha)) return alert('Para vender cortado, confira o estoque em metros em Editar (o preço por metro já é ' + BRL(precoMetroDe(p)) + '/m).');
     tipo = 'unidade'; qtd = 1;
   } else if ((p.unidadesPacote || 1) > 1 && p.precoPacote > 0) {
     const escolha = prompt('Adicionar ao carrinho: 1 UNIDADE (' + BRL(p.preco) + ') ou 1 PACOTE c/' + p.unidadesPacote + ' (' + BRL(p.precoPacote) + ')?\nDigite: unidade ou pacote', 'unidade');
@@ -2721,7 +2725,7 @@ function gerarEtiquetasHTML(produtos, copias) {
   const etiquetas = [];
   (produtos || []).forEach(p => {
     for (let i = 0; i < n; i++)
-      etiquetas.push(`<div class="etiqueta"><div class="nome">${esc(p.nome)}</div><div class="preco">${BRL(p.preco)}${ehProdutoMetro(p) ? '<span style="font-size:13px"> / rolo ' + formatarQtd(comprimentoRoloDe(p), 'm') + '</span>' : ''}</div>${ehProdutoMetro(p) && precoMetroDe(p) > 0 ? `<div class="preco" style="font-size:17px">${BRL(precoMetroDe(p))} / metro</div>` : ''}${p.codigo ? `<div class="codigo">${esc(p.codigo)}</div>` : ''}</div>`);
+      etiquetas.push(ehRoloMetro(p) && precoMetroDe(p) > 0 ? `<div class="etiqueta"><div class="nome">${esc(p.nome)}</div><div class="preco">${BRL(precoMetroDe(p))}<span style="font-size:13px">/m</span></div><div class="codigo">rolo ${formatarQtd(comprimentoRoloDe(p), 'm')}: ${BRL(p.preco)}</div>${p.codigo ? `<div class="codigo">${esc(p.codigo)}</div>` : ''}</div>` : `<div class="etiqueta"><div class="nome">${esc(p.nome)}</div><div class="preco">${BRL(p.preco)}</div>${p.codigo ? `<div class="codigo">${esc(p.codigo)}</div>` : ''}</div>`);
   });
   return `<div class="etiquetas">${etiquetas.join('')}</div>`;
 }
