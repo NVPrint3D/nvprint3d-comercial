@@ -14,7 +14,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
    Drive e API de imagem (dado não confiável). Só http(s), data:image e blob;
    qualquer outro esquema (javascript:, data:text/html...) vira vazio, e o
    resultado ainda passa por esc() p/ aspas não quebrarem o atributo. */
-const APP_VERSAO = 55;
+const APP_VERSAO = 56;
 const RECURSOS_APP = ['nvfoto-leitura', 'sync-sem-perder-venda'];
 /* v51 Etapa A fotos: SÓ LEITURA de referência nvfoto:<id> (foto separada
    no IndexedDB/Drive). Escrita NÃO muda: foto nova continua data: base64
@@ -2200,7 +2200,16 @@ function pararCamera() {
 }
 /* Código de barras: principal (cEAN) + alternativo/do pacote
    (cEANTrib). Busca e leitura encontram por qualquer um dos dois. */
-function eanValido(s) { return /^\d{8,14}$/.test(String(s || '').trim()); }
+/* GTIN-8/12/13/14 com dígito verificador (v56): código com dígito
+   errado não é EAN — não casa imagem nem deduplica importação.
+   Busca de venda por código digitado/lido não passa por aqui. */
+function eanValido(s) {
+  const c = String(s || '').trim();
+  if (!/^(\d{8}|\d{12}|\d{13}|\d{14})$/.test(c)) return false;
+  let soma = 0;
+  for (let i = c.length - 2, peso = 3; i >= 0; i--, peso = peso === 3 ? 1 : 3) soma += (+c[i]) * peso;
+  return (10 - (soma % 10)) % 10 === +c[c.length - 1];
+}
 function nomeNormalizado(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
@@ -2547,7 +2556,7 @@ async function buscarImagemPorEan(prod) {
   /* SOMENTE EAN exato: principal e, se não achar, o do pacote. */
   const codigos = [prod.codigo, prod.codigoAlternativo]
     .map(c => String(c || '').replace(/\D/g, ''))
-    .filter((c, i, a) => /^\d{8,14}$/.test(c) && a.indexOf(c) === i);
+    .filter((c, i, a) => eanValido(c) && a.indexOf(c) === i);
   for (const codigo of codigos) {
     for (const host of ['world.openproductsfacts.org', 'world.openfoodfacts.org', 'world.openbeautyfacts.org']) {
       const d = await buscarJsonTimeout(`https://${host}/api/v2/product/${codigo}.json?fields=product_name,image_front_url,image_url`);
@@ -3332,6 +3341,7 @@ function renderizarRelatorio() {
       <div class="linha" style="flex-wrap:wrap;gap:4px">
         ${v.pagamento === 'Fiado' && saldoFiado(v) > 0 ? `<button class="btn peq" data-receber-venda="${v.id}">Marcar recebido</button><button class="btn sec peq" data-receber-parcial="${v.id}">Receber parcial</button>${v.cliente && v.cliente.telefone ? `<button class="btn sec peq" data-lembrete-fiado="${v.id}">Lembrete WhatsApp</button>` : ''}` : ''}
         ${v.cliente && v.cliente.telefone ? `<button class="btn sec peq" data-comprovante="${v.id}">Comprovante WhatsApp</button>` : ''}
+        <button class="btn sec peq" data-dados-nota="${v.id}">Dados p/ nota</button>
         <button class="btn sec peq" data-excluir-venda="${v.id}">Excluir</button>
       </div></div>`).join('')
     : '<p class="sub">Nenhuma venda registrada.</p>';
@@ -3350,6 +3360,13 @@ function renderizarRelatorio() {
   document.querySelectorAll('[data-comprovante]').forEach(b => b.onclick = () => {
     const v = u.vendas.find(x => x.id === b.dataset.comprovante);
     if (v) window.open(linkComprovanteWhatsApp(v), '_blank');
+  });
+  document.querySelectorAll('[data-dados-nota]').forEach(b => b.onclick = async () => {
+    const v = u.vendas.find(x => x.id === b.dataset.dadosNota);
+    if (!v) return;
+    const texto = textoDadosNota(v);
+    try { await navigator.clipboard.writeText(texto); alert('Dados da venda copiados. Cole no emissor oficial da nota e confira campo a campo antes de emitir.\n\n' + texto); }
+    catch (e) { prompt('Copie os dados da venda para o emissor oficial da nota:', texto); }
   });
   document.querySelectorAll('[data-excluir-venda]').forEach(b => b.onclick = () => {
     if (excluirVenda(b.dataset.excluirVenda)) renderizarRelatorio();
@@ -3495,6 +3512,25 @@ function textoComprovante(v) {
   if (v.desconto) linhas.push('Desconto: − ' + BRL(v.desconto));
   linhas.push('Total: ' + BRL(v.total) + (v.pagamento ? ' (' + v.pagamento + ')' : ''));
   linhas.push('', 'Obrigado pela compra!');
+  return linhas.join('\n');
+}
+/* Preparo de emissão de nota (v56): o app NÃO emite nota — monta os
+   dados da venda p/ colar no emissor oficial (MEI: NFS-e no portal
+   nacional p/ serviço; NF-e/NFC-e p/ mercadoria conforme o caso —
+   conferir qual se aplica). Nota real só com venda e dado reais. */
+function textoDadosNota(v) {
+  const linhas = ['DADOS PARA EMISSÃO DE NOTA — conferir antes de emitir', 'Data da venda: ' + (v.data || '')];
+  const cli = v.cliente || {};
+  linhas.push('Cliente: ' + (cli.nome || '(sem nome — preencher no emissor se exigido)'));
+  linhas.push('CPF/CNPJ do cliente: ' + (cli.cpf || '(não informado na venda)'));
+  if (cli.telefone) linhas.push('Telefone: ' + cli.telefone);
+  linhas.push('', 'Itens:');
+  if (Array.isArray(v.itens) && v.itens.length) v.itens.forEach(it => linhas.push('- ' + it.nome + ' | qtd ' + it.qtdItens + ' | total ' + BRL(it.total)));
+  else linhas.push('- ' + v.nome + ' | qtd ' + v.quantidade + ' | total ' + BRL(v.total));
+  if (v.desconto) linhas.push('Desconto: ' + BRL(v.desconto));
+  linhas.push('Valor total: ' + BRL(v.total));
+  if (v.pagamento) linhas.push('Forma de pagamento: ' + v.pagamento);
+  linhas.push('', 'Falta conferir no emissor: tipo de nota (serviço x mercadoria), NCM/CFOP dos itens, dados do emitente (MEI) e do cliente.');
   return linhas.join('\n');
 }
 function linkComprovanteWhatsApp(v) {
